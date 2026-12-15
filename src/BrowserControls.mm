@@ -46,6 +46,115 @@
 - (BOOL)accessibilityPerformDecrement { if (_resizeBy) { _resizeBy(0,NO); _resizeBy(-16,YES); } return YES; }
 @end
 
+const CGFloat SLToolsDividerSize=7;
+
+@interface SLToolsResizeHandle ()
+@property BOOL hovered;
+@property BOOL dragging;
+@property BOOL cursorPushed;
+@property CGFloat startPosition;
+@end
+@implementation SLToolsResizeHandle
+- (instancetype)initWithFrame:(NSRect)frame {
+    if ((self=[super initWithFrame:frame])) self.clipsToBounds=YES;
+    return self;
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (NSCursor *)resizeCursor { return _horizontal?NSCursor.resizeUpDownCursor:NSCursor.resizeLeftRightCursor; }
+- (void)popCursor {
+    if (!_cursorPushed) return;
+    _cursorPushed=NO;
+    [NSCursor pop];
+}
+- (void)cancelDrag {
+    BOOL changed=_dragging || _hovered;
+    _dragging=NO; _hovered=NO; [self popCursor];
+    if (changed) self.needsDisplay=YES;
+}
+- (void)setHidden:(BOOL)hidden {
+    if (hidden) [self cancelDrag];
+    [super setHidden:hidden];
+}
+- (void)setHorizontal:(BOOL)horizontal {
+    if (_horizontal==horizontal) return;
+    [self cancelDrag];
+    _horizontal=horizontal;
+    self.needsDisplay=YES;
+    [self.window invalidateCursorRectsForView:self];
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (!self.window) [self cancelDrag];
+}
+- (void)dealloc { [self popCursor]; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:[self resizeCursor]]; }
+- (void)cursorUpdate:(NSEvent *)event { [[self resizeCursor] set]; }
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *area in self.trackingAreas.copy) [self removeTrackingArea:area];
+    // Use ActiveInActiveApp because the inspected page sits in a separate key child window.
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingCursorUpdate|NSTrackingActiveInActiveApp|NSTrackingInVisibleRect owner:self userInfo:nil]];
+}
+- (void)mouseEntered:(NSEvent *)event { _hovered=YES; self.needsDisplay=YES; }
+- (void)mouseExited:(NSEvent *)event { _hovered=NO; self.needsDisplay=YES; }
+- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; self.needsDisplay=YES; }
+- (void)drawRect:(NSRect)rect {
+    [SLThemeColor(SLSurface) setFill];
+    NSRectFill(NSIntersectionRect(rect,self.bounds));
+    [SLThemeColor(_hovered || _dragging?SLAccent:SLBorder) setFill];
+    CGFloat width=NSWidth(self.bounds), height=NSHeight(self.bounds);
+    if (_horizontal) {
+        NSRectFill(NSMakeRect(0,floor((height-1)/2),width,1));
+        CGFloat pill=MIN(34,MAX(0,width-16));
+        if (pill>=8) [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect((width-pill)/2,(height-3)/2,pill,3) xRadius:1.5 yRadius:1.5] fill];
+    } else {
+        NSRectFill(NSMakeRect(floor((width-1)/2),0,1,height));
+        CGFloat pill=MIN(34,MAX(0,height-16));
+        if (pill>=8) [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect((width-3)/2,(height-pill)/2,3,pill) xRadius:1.5 yRadius:1.5] fill];
+    }
+}
+- (CGFloat)axisPosition:(NSEvent *)event {
+    NSWindow *window=event.window ?: self.window;
+    NSPoint point=window?[window convertPointToScreen:event.locationInWindow]:event.locationInWindow;
+    return _horizontal?point.y:point.x;
+}
+- (CGFloat)deltaForEvent:(NSEvent *)event {
+    CGFloat delta=[self axisPosition:event]-_startPosition;
+    return _inverted?-delta:delta;
+}
+- (void)mouseDown:(NSEvent *)event {
+    _startPosition=[self axisPosition:event];
+    _dragging=YES;
+    if (!_cursorPushed) { [[self resizeCursor] push]; _cursorPushed=YES; }
+    self.needsDisplay=YES;
+    if (_resizeBy) _resizeBy(0,NO);
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_dragging) return;
+    [[self resizeCursor] set];
+    if (_resizeBy) _resizeBy([self deltaForEvent:event],NO);
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (!_dragging) return;
+    CGFloat delta=[self deltaForEvent:event];
+    _dragging=NO; [self popCursor]; self.needsDisplay=YES;
+    if (_resizeBy) _resizeBy(delta,YES);
+}
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSString *)accessibilityRole { return NSAccessibilitySplitterRole; }
+- (NSAccessibilityOrientation)accessibilityOrientation {
+    return _horizontal?NSAccessibilityOrientationHorizontal:NSAccessibilityOrientationVertical;
+}
+- (id)accessibilityValue { return @(_panelSize); }
+- (id)accessibilityMinValue { return @(_minPanelSize); }
+- (id)accessibilityMaxValue { return @(_maxPanelSize); }
+- (BOOL)accessibilityPerformIncrement { if (_resizeBy) { _resizeBy(0,NO); _resizeBy(16,YES); } return YES; }
+- (BOOL)accessibilityPerformDecrement { if (_resizeBy) { _resizeBy(0,NO); _resizeBy(-16,YES); } return YES; }
+@end
+
 @interface SLAddressSurface : NSView
 @property NSTextField *address;
 @property NSTextField *heading;

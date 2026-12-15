@@ -16,5 +16,8 @@ NSString *SLNewID(void);
 NSDictionary *SLDefaultSession(void);
 NSDictionary *SLReadSession(NSString *path);
 BOOL SLWriteSession(NSDictionary *state, NSString *path, NSError **error);
-// Shared bounds for persisted sidebar geometry and native resizing.
+// Shared bounds for persisted sidebar and docked DevTools geometry.
 double SLSidebarWidth(id value);
+double SLDevToolsWidth(id value);
+double SLDevToolsHeight(id value);
+double SLDevToolsSplit(double preferred, double available, BOOL sideDock, double *minOut, double *maxOut);

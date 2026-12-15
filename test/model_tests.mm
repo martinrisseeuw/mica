@@ -87,6 +87,27 @@ int main(int argc, char **argv) { @autoreleasepool {
     }
     [geometry removeObjectForKey:@"sidebarWidth"]; assert(SLWriteSession(geometry,path,nil));
     assert([SLReadSession(path)[@"sidebarWidth"] isEqual:@216]);
+    for (NSArray *sample in @[@[@600,@600],@[@240,@240],@[@3200,@3200],@[@(-10),@240],@[@99999,@3200],@[@"600",@420],@[NSNull.null,@420],@[@YES,@420]]) {
+        geometry[@"devToolsWidth"]=sample[0]; assert(SLWriteSession(geometry,path,nil));
+        assert([SLReadSession(path)[@"devToolsWidth"] isEqual:sample[1]]);
+    }
+    [geometry removeObjectForKey:@"devToolsWidth"]; assert(SLWriteSession(geometry,path,nil));
+    assert([SLReadSession(path)[@"devToolsWidth"] isEqual:@420]);
+    for (NSArray *sample in @[@[@450,@450],@[@160,@160],@[@3200,@3200],@[@(-10),@160],@[@99999,@3200],@[@"450",@340],@[NSNull.null,@340],@[@YES,@340]]) {
+        geometry[@"devToolsHeight"]=sample[0]; assert(SLWriteSession(geometry,path,nil));
+        assert([SLReadSession(path)[@"devToolsHeight"] isEqual:sample[1]]);
+    }
+    [geometry removeObjectForKey:@"devToolsHeight"]; assert(SLWriteSession(geometry,path,nil));
+    assert([SLReadSession(path)[@"devToolsHeight"] isEqual:@340]);
+    double minSplit=0, maxSplit=0;
+    assert(SLDevToolsSplit(420,1049,YES,&minSplit,&maxSplit)==420 && minSplit==240 && maxSplit==809);
+    assert(SLDevToolsSplit(9999,1049,YES,nil,nil)==809);
+    assert(SLDevToolsSplit(10,1049,YES,nil,nil)==240);
+    assert(SLDevToolsSplit(420,385,YES,&minSplit,&maxSplit)==192 && minSplit==192 && maxSplit==192);
+    assert(SLDevToolsSplit(340,797,NO,&minSplit,&maxSplit)==340 && minSplit==160 && maxSplit==637);
+    assert(SLDevToolsSplit(9999,797,NO,nil,nil)==637);
+    assert(SLDevToolsSplit(10,797,NO,nil,nil)==160);
+    assert(SLDevToolsSplit(340,0,NO,&minSplit,&maxSplit)==0 && minSplit==0 && maxSplit==0);
     NSMutableDictionary *duplicates=[initial mutableCopy];
     NSMutableDictionary *duplicateSpace=[initial[@"spaces"][0] mutableCopy];
     NSDictionary *firstBlank=duplicateSpace[@"tabs"][0];

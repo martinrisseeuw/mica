@@ -5,6 +5,18 @@
 @property CGFloat sidebarWidth;
 @end
 
+FOUNDATION_EXPORT const CGFloat SLToolsDividerSize;
+
+@interface SLToolsResizeHandle : NSView
+@property (copy) void (^resizeBy)(CGFloat delta, BOOL finished);
+@property (nonatomic) BOOL horizontal;
+@property BOOL inverted;
+@property CGFloat panelSize;
+@property CGFloat minPanelSize;
+@property CGFloat maxPanelSize;
+- (void)cancelDrag;
+@end
+
 @protocol SLAddressActions <NSObject>
 - (void)openAddress:(id)sender;
 - (void)copyPageAddress:(id)sender;

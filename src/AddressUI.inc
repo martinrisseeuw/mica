@@ -4,6 +4,29 @@
     [self layout];
     [_window invalidateCursorRectsForView:_sidebarResizeHandle];
 }
+- (NSRect)viewportContentRect {
+    CGFloat width=_root.bounds.size.width, height=_root.bounds.size.height, side=round(_sidebarReveal*_sidebarWidth);
+    CGFloat find=_finding?42:0, top=side<160?SLToolbarHeight:8, leftInset=round(8*(1-_sidebarReveal));
+    return NSMakeRect(side+leftInset,top+find,MAX(0,width-side-leftInset-8),MAX(1,height-top-8-find));
+}
+- (BOOL)toolsDocked {
+    return _activeTab && (_activeTab->toolsBrowser || _activeTab.toolsCreating) && !_activeTab.windowTools && !_activeTab.toolsClosing;
+}
+- (void)setToolsSize:(CGFloat)size {
+    BOOL sideDock=[_toolsPosition isEqual:@"right"] || [_toolsPosition isEqual:@"left"];
+    NSRect content=[self viewportContentRect];
+    CGFloat total=sideDock?NSWidth(content):NSHeight(content);
+    CGFloat clamped=SLDevToolsSplit(size,MAX(0,total-SLToolsDividerSize),sideDock,nil,nil);
+    if (sideDock) _toolsWidth=SLDevToolsWidth(@(clamped));
+    else _toolsHeight=SLDevToolsHeight(@(clamped));
+    [self layout];
+}
+- (void)endToolsResize {
+    [_toolsResizeHandle cancelDrag];
+    BOOL save=_resizingTools && _toolsResizeMoved;
+    _resizingTools=NO; _toolsResizeMoved=NO;
+    if (save) [self save];
+}
 - (NSMenu *)navigationMenu {
     NSMenu *menu=[NSMenu new];
     NSArray *titles=@[@"Back",@"Forward",_activeTab.loading?@"Stop loading":@"Refresh",@"Hide sidebar"];
@@ -21,7 +44,7 @@
     [[self navigationMenu] popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(_navigationOverflow.frame),NSMaxY(_navigationOverflow.frame)+4) inView:_toolbar];
 }
 - (void)sidebarDidScroll:(NSNotification *)notification { [self positionAddressEditor]; [self positionSuggestions]; }
-- (void)applicationDeactivated:(NSNotification *)notification { [self hideAddressEditor]; [self hideExtensionMenu]; }
+- (void)applicationDeactivated:(NSNotification *)notification { [self endToolsResize]; [self hideAddressEditor]; [self hideExtensionMenu]; }
 - (void)positionAddressEditor {
     if (!_addressPanel.visible) return;
     NSRect window=[_window convertRectToScreen:[_root convertRect:_root.bounds toView:nil]];

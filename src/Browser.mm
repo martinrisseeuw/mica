@@ -188,7 +188,13 @@ class ChromeTabHost;
 @property BOOL suppressCompletion;
 @property id suggestionMouseMonitor;
 @property SLCanvas *toolsPanel;
+@property SLToolsResizeHandle *toolsResizeHandle;
 @property NSString *toolsPosition;
+@property CGFloat toolsWidth;
+@property CGFloat toolsHeight;
+@property CGFloat resizeStartToolsSize;
+@property BOOL resizingTools;
+@property BOOL toolsResizeMoved;
 @property BOOL adblockEnabled;
 @property NSMutableArray<NSString *> *pausedHosts;
 @property NSPopUpButton *spacePicker;
@@ -236,6 +242,10 @@ class ChromeTabHost;
 - (void)hideAddressEditor;
 - (void)positionAddressEditor;
 - (void)setSidebarWidth:(CGFloat)width;
+- (NSRect)viewportContentRect;
+- (BOOL)toolsDocked;
+- (void)setToolsSize:(CGFloat)size;
+- (void)endToolsResize;
 - (NSMenu *)navigationMenu;
 - (void)layout;
 - (void)save;
@@ -583,7 +593,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         _sidebarVisible=[state[@"sidebarVisible"] boolValue];
         _sidebarWidth=SLSidebarWidth(state[@"sidebarWidth"]);
         _sidebarReveal=_sidebarVisible?1:0;
-        _toolsPosition=state[@"devToolsPosition"]; _adblockEnabled=[state[@"adblockEnabled"] boolValue];
+        _toolsPosition=state[@"devToolsPosition"]; _toolsWidth=SLDevToolsWidth(state[@"devToolsWidth"]); _toolsHeight=SLDevToolsHeight(state[@"devToolsHeight"]); _adblockEnabled=[state[@"adblockEnabled"] boolValue];
         _pausedHosts=[state[@"adblockPausedHosts"] mutableCopy];
         SLShieldLoad([NSBundle.mainBundle pathForResource:@"shield-rules" ofType:@"json"]);
         SLShieldConfigure(_adblockEnabled,_pausedHosts);
@@ -690,6 +700,17 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     NSButton *next=[self button:@"chevron.down" label:@"Next match" action:@selector(findNext:)]; next.identifier=@"next"; [_findBar addSubview:next];
     NSButton *closeFind=[self button:@"xmark" label:@"Close find" action:@selector(closeFind:)]; closeFind.identifier=@"closeFind"; [_findBar addSubview:closeFind];
     _toolsPanel=[SLCanvas new]; [_root addSubview:_toolsPanel];
+    _toolsResizeHandle=[SLToolsResizeHandle new]; _toolsResizeHandle.hidden=YES; _toolsResizeHandle.toolTip=@"Drag to resize DevTools"; [_root addSubview:_toolsResizeHandle];
+    _toolsResizeHandle.resizeBy=^(CGFloat delta,BOOL finished) {
+        SLController *owner=resizeOwner; if (!owner || !owner.toolsDocked) return;
+        if (!owner.resizingTools) {
+            owner.resizeStartToolsSize=owner.toolsResizeHandle.panelSize; owner.resizingTools=YES; owner.toolsResizeMoved=NO;
+            [owner hideAddressEditor]; [owner hideExtensionMenu];
+        }
+        if (delta!=0) { owner.toolsResizeMoved=YES; [owner setToolsSize:owner.resizeStartToolsSize+delta]; }
+        else if (owner.toolsResizeMoved) [owner setToolsSize:owner.resizeStartToolsSize];
+        if (finished) { BOOL moved=owner.toolsResizeMoved; owner.resizingTools=NO; owner.toolsResizeMoved=NO; if (moved) [owner save]; }
+    };
     [self buildMenus]; [self layout]; [self refresh]; [_window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES];
     [_updates start];
     [self ensureContext:_activeSpace]; [self loadTab:_activeTab];
@@ -745,7 +766,6 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     _tabScroll.frame=NSMakeRect(12,100,_sidebarWidth-24,MAX(100,height-164));
     [_tabList setFrameSize:NSMakeSize(_tabScroll.contentSize.width,MAX(NSHeight(_tabList.frame),_tabScroll.contentSize.height))];
     _status.frame=NSMakeRect(side+12,height-22,width-side-24,17);
-    CGFloat find=_finding?42:0;
     CGFloat top=hiddenSidebar?SLToolbarHeight:8;
     _findBar.hidden=!_finding; _findBar.frame=NSMakeRect(side,top,width-side,42);
     CGFloat findWidth=MAX(120,MIN(240,width-side-210));
@@ -755,10 +775,9 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         if ([view.identifier isEqual:@"next"]) view.frame=NSMakeRect(findWidth+118,6,28,28);
         if ([view.identifier isEqual:@"closeFind"]) view.frame=NSMakeRect(width-side-42,6,28,28);
     }
-    CGFloat leftInset=round(8*(1-_sidebarReveal));
-    NSRect content=NSMakeRect(side+leftInset,top+find,width-side-leftInset-8,MAX(1,height-top-8-find));
+    NSRect content=[self viewportContentRect];
     _viewportBackdrop.frame=NSInsetRect(content,-16,-16); _viewportBackdrop.needsDisplay=YES;
-    BOOL docked=_activeTab && (_activeTab->toolsBrowser || _activeTab.toolsCreating) && !_activeTab.windowTools && !_activeTab.toolsClosing;
+    BOOL docked=[self toolsDocked];
     NSUInteger pageCorners=15,toolsCorners=0;
     if (docked) {
         if ([_toolsPosition isEqual:@"right"]) { pageCorners=5; toolsCorners=10; }
@@ -768,22 +787,48 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     SLClipViewport(_pageHost,pageCorners); SLClipViewport(_toolsPanel,toolsCorners);
     _toolsPanel.hidden=!docked;
     if (docked) {
-        NSRect panel=content;
-        if ([_toolsPosition isEqual:@"right"] || [_toolsPosition isEqual:@"left"]) {
-            CGFloat split=MAX(320,MIN(520,content.size.width*0.48));
-            content.size.width-=split; panel.size.width=split;
-            if ([_toolsPosition isEqual:@"left"]) content.origin.x+=split;
-            else panel.origin.x+=content.size.width;
+        NSRect panel=content, divider=NSZeroRect;
+        BOOL sideDock=[_toolsPosition isEqual:@"right"] || [_toolsPosition isEqual:@"left"];
+        CGFloat total=sideDock?content.size.width:content.size.height;
+        CGFloat gap=MIN(SLToolsDividerSize,total);
+        double minSize=0, maxSize=0;
+        CGFloat split=SLDevToolsSplit(sideDock?_toolsWidth:_toolsHeight,MAX(0,total-gap),sideDock,&minSize,&maxSize);
+        if (sideDock) {
+            CGFloat pageWidth=MAX(0,total-gap-split);
+            content.size.width=pageWidth; panel.size.width=split; divider=NSMakeRect(0,content.origin.y,gap,content.size.height);
+            if ([_toolsPosition isEqual:@"left"]) {
+                divider.origin.x=content.origin.x+split; content.origin.x=divider.origin.x+gap;
+            } else {
+                divider.origin.x=content.origin.x+pageWidth; panel.origin.x=divider.origin.x+gap;
+            }
         } else {
-            CGFloat split=MAX(220,MIN(420,content.size.height*0.48));
-            content.size.height-=split; panel.origin.y+=content.size.height; panel.size.height=split;
+            CGFloat pageHeight=MAX(0,total-gap-split);
+            content.size.height=pageHeight; panel.size.height=split; divider=NSMakeRect(content.origin.x,content.origin.y+pageHeight,content.size.width,gap);
+            panel.origin.y=divider.origin.y+gap;
         }
         _toolsPanel.frame=panel;
+        NSRect previousFrame=_toolsResizeHandle.frame;
+        BOOL wasHidden=_toolsResizeHandle.hidden, wasHorizontal=_toolsResizeHandle.horizontal;
+        _toolsResizeHandle.horizontal=!sideDock;
+        _toolsResizeHandle.inverted=[_toolsPosition isEqual:@"right"];
+        _toolsResizeHandle.panelSize=split;
+        _toolsResizeHandle.minPanelSize=minSize;
+        _toolsResizeHandle.maxPanelSize=maxSize;
+        _toolsResizeHandle.accessibilityLabel=sideDock?@"DevTools width":@"DevTools height";
+        _toolsResizeHandle.frame=divider;
+        _toolsResizeHandle.hidden=NO;
+        if (wasHidden || wasHorizontal!=_toolsResizeHandle.horizontal || !NSEqualRects(previousFrame,divider)) [_window invalidateCursorRectsForView:_toolsResizeHandle];
         for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) {
             if (tab.windowTools) continue;
             tab.toolsContainer.hidden=tab!=_activeTab;
             tab.toolsContainer.frame=_toolsPanel.bounds;
         }
+    } else {
+        if (!_toolsResizeHandle.hidden) {
+            _toolsResizeHandle.hidden=YES;
+            [_window invalidateCursorRectsForView:_toolsResizeHandle];
+        }
+        if (_resizingTools) { [_toolsResizeHandle cancelDrag]; _resizingTools=NO; _toolsResizeMoved=NO; }
     }
     _pageHost.frame=content;
     for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) tab.container.frame=_pageHost.bounds;
@@ -964,6 +1009,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (!url.length) [self focusNewTab];
 }
 - (void)selectTab:(SLTab *)tab {
+    [self endToolsResize];
     [self hideAddressEditor];
     [self hideExtensionMenu];
     [self hideSuggestions];
@@ -1250,6 +1296,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 }
 - (void)closeActiveTools:(id)sender { [self closeTools:_activeTab]; }
 - (void)closeTools:(SLTab *)tab {
+    if (tab==_activeTab) [self endToolsResize];
     tab.reopenTools=NO;
     if (tab.toolsClosing || (!tab->toolsBrowser && !tab.toolsCreating && !tab.windowTools)) return;
     tab.toolsClosing=YES; if (tab->toolsConnection) tab->toolsConnection->Close(); tab->testRegistration=nullptr;
@@ -1278,6 +1325,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 - (void)applyToolsPosition:(NSString *)position {
     if (![@[@"bottom",@"right",@"left",@"window"] containsObject:position]) return;
     if ([_toolsPosition isEqual:position]) return;
+    [self endToolsResize];
     BOOL windowChange=[_toolsPosition isEqual:@"window"] || [position isEqual:@"window"];
     _toolsPosition=position;
     if (windowChange) for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) {
@@ -1367,6 +1415,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 #include "../test/AppearanceSmoke.inc"
 #include "../test/AddressSmoke.inc"
 #include "../test/SidebarSmoke.inc"
+#include "../test/DevToolsSmoke.inc"
 #include "../test/FindSmoke.inc"
 #include "../test/AppLinksSmoke.inc"
 #include "DesktopUI.inc"
@@ -1426,7 +1475,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         }
         [spaces addObject:@{@"id":space.uid,@"name":space.name,@"activeTab":space.activeID ?: @"",@"tabs":tabs,@"folders":space.folders}];
     }
-    return @{@"version":@1,@"activeSpace":_activeSpace.uid,@"spaces":spaces,@"sidebarVisible":@(_sidebarVisible),@"sidebarWidth":@(_sidebarWidth),@"adblockEnabled":@(_adblockEnabled),@"adblockPausedHosts":_pausedHosts,@"devToolsPosition":_toolsPosition};
+    return @{@"version":@1,@"activeSpace":_activeSpace.uid,@"spaces":spaces,@"sidebarVisible":@(_sidebarVisible),@"sidebarWidth":@(_sidebarWidth),@"adblockEnabled":@(_adblockEnabled),@"adblockPausedHosts":_pausedHosts,@"devToolsPosition":_toolsPosition,@"devToolsWidth":@(_toolsWidth),@"devToolsHeight":@(_toolsHeight)};
 }
 - (void)save {
     [_saveTimer invalidate]; _saveTimer=nil;
@@ -1446,7 +1495,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 - (void)requestQuit {
     [_extensionImportTimer invalidate]; _extensionImportTimer=nil;
     if (_extensionImportJob) [self finishExtensionImport:NO];
-    [_sidebarAnimation invalidate]; _sidebarAnimation=nil; [self hideAddressEditor]; [self hideExtensionMenu];
+    [_sidebarAnimation invalidate]; _sidebarAnimation=nil; [_toolsResizeHandle cancelDrag]; _resizingTools=NO; _toolsResizeMoved=NO; [self hideAddressEditor]; [self hideExtensionMenu];
     [self hideSuggestions];
     if (_smokePath.length) fprintf(stderr,"smoke: requestQuit at step %ld\n",(long)_smokeStep);
     if (_quitting) return;
@@ -1743,6 +1792,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         [_smokeChecks addObject:@"Saved pin URL and folder membership survive restart without reopening the pin"];
         if (!_adblockEnabled || ![_pausedHosts containsObject:@"example.com"]) { [self smokeFinish:@"Shield preferences were not restored"]; return; }
         if (![_toolsPosition isEqual:@"right"]) { [self smokeFinish:@"DevTools position did not persist"]; return; }
+        if (_toolsWidth!=580 || _toolsHeight!=280) { [self smokeFinish:@"Resized DevTools dimensions did not survive restart"]; return; }
         if (_sidebarWidth!=320 || NSMinX(_pageHost.frame)!=320) { [self smokeFinish:@"Resized sidebar width did not survive restart"]; return; }
         [_smokeChecks addObject:@"Resized sidebar width survives restart"];
         if (!_activeSpace.history.entries.count) { [self smokeFinish:@"History did not persist"]; return; }
@@ -1907,6 +1957,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             _smokeStep=21; break;
         case 21:
             if (!_smokeCaptured) return;
+            if (![self smokeResizeBottomDevTools]) return;
             [self applyToolsPosition:@"right"];
             if (NSMinX(_toolsPanel.frame)<NSMaxX(_pageHost.frame) || ![_toolsPosition isEqual:@"right"]) { [self smokeFinish:@"Right dock layout failed"]; return; }
             {
@@ -1916,7 +1967,12 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
                     !NSEqualRects(NSInsetRect(_viewportBackdrop.frame,16,16),NSUnionRect(_pageHost.frame,_toolsPanel.frame))) { [self smokeFinish:@"Docked viewport does not share a square inner seam and one outer shadow"]; return; }
                 [_smokeChecks addObject:@"Page and docked DevTools share one outline with square inner corners"];
             }
-            _activeTab->toolsBrowser->GetMainFrame()->ExecuteJavaScript("(async()=>{for(let i=0;i<50;i++){if(document.body.classList.contains('right')){document.title='Mica dock:right';return;}await new Promise(r=>setTimeout(r,100));}})()","",0);
+            if (![self smokeResizeRightDevTools]) return;
+            {
+                NSInteger expectedW=(NSInteger)NSWidth(_toolsPanel.frame), expectedH=(NSInteger)NSHeight(_toolsPanel.frame);
+                NSString *script=[NSString stringWithFormat:@"(async()=>{for(let i=0;i<50;i++){if(document.body.classList.contains('right')&&Math.abs(innerWidth-%ld)<=2&&Math.abs(innerHeight-%ld)<=2){document.title='Mica dock:right';return;}await new Promise(r=>setTimeout(r,100));}})()",(long)expectedW,(long)expectedH];
+                _activeTab->toolsBrowser->GetMainFrame()->ExecuteJavaScript(script.UTF8String,"",0);
+            }
             _smokeStep=31; break;
         case 31:
             if (![_activeTab.toolsTestState isEqual:@"Mica dock:right"]) return;
@@ -1926,6 +1982,8 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         case 32:
             if (![_toolsPosition isEqual:@"left"]) return;
             if (NSMaxX(_toolsPanel.frame)>NSMinX(_pageHost.frame)) { [self smokeFinish:@"DevTools built-in left dock overlaps page"]; return; }
+            if (![self smokeResizeLeftDevTools]) return;
+            [_smokeChecks addObject:@"Docked DevTools divider is hit-testable, resizes across bottom/right/left docks, clamps bounds, and preserves preferred size"];
             _activeTab->toolsBrowser->GetMainFrame()->ExecuteJavaScript("import('devtools://devtools/bundled/ui/legacy/legacy.js').then(UI=>UI.DockController.DockController.instance().setDockSide('bottom'))","",0);
             _smokeStep=33; break;
         case 33:
@@ -1937,9 +1995,9 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             if (![_toolsPosition isEqual:@"right"]) return;
             [_smokeChecks addObject:@"DevTools' built-in left, bottom and right controls move the native panel"];
             [self newTab:nil];
-            if (!_toolsPanel.hidden) { [self smokeFinish:@"DevTools from another tab remained visible"]; return; }
+            if (!_toolsPanel.hidden || !_toolsResizeHandle.hidden) { [self smokeFinish:@"DevTools from another tab remained visible"]; return; }
             [self closeActiveTab:nil];
-            if (_toolsPanel.hidden) { [self smokeFinish:@"Returning to a tab did not restore its DevTools"]; return; }
+            if (_toolsPanel.hidden || _toolsResizeHandle.hidden) { [self smokeFinish:@"Returning to a tab did not restore its DevTools"]; return; }
             [_smokeChecks addObject:@"Right dock layout and per-tab visibility"];
             {
                 auto frame=_activeTab->toolsBrowser->GetMainFrame();
@@ -1958,6 +2016,21 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             if (![_activeTab.title isEqual:@"Searchlight resumed"]) return;
             _activeTab->browser->GetMainFrame()->ExecuteJavaScript("document.title='Searchlight fixture'",_activeTab.url.UTF8String,0);
             [_smokeChecks addObject:@"DevTools' built-in undock opens a window and resumes a paused page on detach"];
+            if (!_toolsResizeHandle.hidden) { [self smokeFinish:@"DevTools resize handle stayed visible when undocked"]; return; }
+            [_activeTab.toolsWindow setContentSize:NSMakeSize(820,540)];
+            {
+                NSView *cefView=_activeTab.toolsContainer.subviews.firstObject;
+                if (!NSEqualSizes(_activeTab.toolsContainer.frame.size,NSMakeSize(820,540)) ||
+                    (cefView && !NSEqualRects(cefView.frame,_activeTab.toolsContainer.bounds))) {
+                    [self smokeFinish:@"Resizing the separate DevTools window did not resize its content view"]; return;
+                }
+            }
+            _activeTab.toolsTestState=nil;
+            _activeTab->toolsBrowser->GetMainFrame()->ExecuteJavaScript("(async()=>{for(let i=0;i<50;i++){if(Math.abs(innerWidth-820)<=2&&Math.abs(innerHeight-540)<=2){document.title='Mica dock:window-resized';return;}await new Promise(r=>setTimeout(r,100));}})()","",0);
+            _smokeStep=49; break;
+        case 49:
+            if (![_activeTab.toolsTestState isEqual:@"Mica dock:window-resized"]) return;
+            [_smokeChecks addObject:@"Resizing the separate DevTools window resizes the DevTools renderer"];
             [NSApp activateIgnoringOtherApps:YES];
             [_activeTab.toolsWindow makeKeyAndOrderFront:nil];
             _smokeStep=37; break;

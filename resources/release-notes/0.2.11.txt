@@ -1,0 +1,3 @@
+Resize docked DevTools by dragging the divider between the page and the DevTools panel in bottom, left, or right positions. Mica remembers the width for side docks and the height for bottom docks across restarts, clamps both panes to usable minimums, and preserves your preferred size when the window is temporarily narrowed.
+
+Website links that open installed desktop apps now prompt for confirmation naming the current website and destination app, requiring a click in the active tab before handing off.

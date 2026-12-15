@@ -79,14 +79,27 @@ NSString *SLResolveAddress(NSString *input) {
     search.queryItems = @[[NSURLQueryItem queryItemWithName:@"q" value:value]];
     return search.URL.absoluteString;
 }
-double SLSidebarWidth(id value) {
-    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value)==CFBooleanGetTypeID()) return 216;
-    double width=[value doubleValue];
-    return std::isfinite(width)?round(MAX(160,MIN(360,width))):216;
+static double ClampedDimension(id value, double fallback, double minimum, double maximum) {
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value)==CFBooleanGetTypeID()) return fallback;
+    double size=[value doubleValue];
+    return std::isfinite(size)?round(MAX(minimum,MIN(maximum,size))):fallback;
+}
+double SLSidebarWidth(id value) { return ClampedDimension(value,216,160,360); }
+double SLDevToolsWidth(id value) { return ClampedDimension(value,420,240,3200); }
+double SLDevToolsHeight(id value) { return ClampedDimension(value,340,160,3200); }
+double SLDevToolsSplit(double preferred, double available, BOOL sideDock, double *minOut, double *maxOut) {
+    double space=std::isfinite(available)?MAX(0,available):0;
+    double minPanel=sideDock?240:160, minPage=sideDock?240:160;
+    double minimum=MIN(minPanel,floor(space/2));
+    double maximum=MAX(minimum,space-minPage);
+    if (minOut) *minOut=minimum;
+    if (maxOut) *maxOut=maximum;
+    double target=std::isfinite(preferred)?preferred:(sideDock?420:340);
+    return MIN(space,round(MAX(minimum,MIN(maximum,target))));
 }
 NSDictionary *SLDefaultSession(void) {
     NSString *space = SLNewID(), *tab = SLNewID();
-    return @{@"version": @1, @"activeSpace": space, @"sidebarVisible": @YES, @"sidebarWidth":@216, @"adblockEnabled": @YES, @"adblockPausedHosts": @[], @"devToolsPosition": @"bottom",
+    return @{@"version": @1, @"activeSpace": space, @"sidebarVisible": @YES, @"sidebarWidth":@216, @"adblockEnabled": @YES, @"adblockPausedHosts": @[], @"devToolsPosition": @"bottom", @"devToolsWidth": @420, @"devToolsHeight": @340,
       @"spaces": @[@{@"id": space, @"name": @"Development", @"activeTab": tab, @"folders":@[],
         @"tabs": @[@{@"id": tab, @"title": @"New tab", @"url": @"", @"pinned": @NO}]}]};
 }
@@ -156,7 +169,7 @@ NSDictionary *SLReadSession(NSString *path) {
         if (hosts.count>=1000) break;
         if ([host isKindOfClass:NSString.class] && [host length]<254 && [host length]>0 && [[NSURLComponents componentsWithString:[@"https://" stringByAppendingString:host]].host.lowercaseString isEqual:host]) [hosts addObject:host];
     }
-    return @{@"version":@1, @"spaces":spaces, @"activeSpace":active, @"sidebarVisible":@(sidebar), @"sidebarWidth":@(SLSidebarWidth(state[@"sidebarWidth"])), @"adblockEnabled":@(shield), @"adblockPausedHosts":hosts, @"devToolsPosition":position};
+    return @{@"version":@1, @"spaces":spaces, @"activeSpace":active, @"sidebarVisible":@(sidebar), @"sidebarWidth":@(SLSidebarWidth(state[@"sidebarWidth"])), @"adblockEnabled":@(shield), @"adblockPausedHosts":hosts, @"devToolsPosition":position, @"devToolsWidth":@(SLDevToolsWidth(state[@"devToolsWidth"])), @"devToolsHeight":@(SLDevToolsHeight(state[@"devToolsHeight"]))};
 }
 BOOL SLWriteSession(NSDictionary *state, NSString *path, NSError **error) {
     if (![[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:error]) return NO;
