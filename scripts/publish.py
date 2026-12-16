@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish only verified release assets to Mica's public update repository."""
+"""Publish only verified release assets to Dora's public update repository."""
 import argparse
 import base64
 import hashlib
@@ -21,7 +21,7 @@ def verified_assets():
     config = configuration()
     directory = ROOT / 'dist/updates' / VERSION
     manifest = json.loads((directory/'release.json').read_text())
-    archive = ROOT / 'dist' / f'Mica-{VERSION}-arm64.dmg'
+    archive = ROOT / 'dist' / f'Dora-{VERSION}-arm64.dmg'
     feed = directory/'appcast.xml'
     if manifest['version'] != VERSION or manifest['build'] != BUILD or manifest['repository'] != config['repository']:
         raise ValueError('Release manifest does not match the current version and repository')
@@ -56,8 +56,8 @@ def main():
     if lookup.returncode:
         if not args.create_repository or '404' not in lookup.stderr:
             raise SystemExit('Release repository is unavailable; no assets were uploaded.')
-        gh('repo', 'create', repo, '--public', '--description', 'Signed Mica browser downloads and automatic update feed')
-        body = {'message': 'docs: add Mica download instructions',
+        gh('repo', 'create', repo, '--public', '--description', 'Signed Dora browser downloads and automatic update feed')
+        body = {'message': 'docs: add Dora download instructions',
                 'content': base64.b64encode((ROOT/'resources/distribution/README.md').read_bytes()).decode()}
         with tempfile.NamedTemporaryFile('w', suffix='.json') as file:
             json.dump(body, file); file.flush()
@@ -70,7 +70,7 @@ def main():
         if not json.loads(exists.stdout)['isDraft']:
             raise SystemExit('This version is already published; create a new version instead of changing its signed assets.')
     else:
-        gh('release', 'create', tag, '--repo', repo, '--draft', '--title', f'Mica {VERSION}', '--notes-file', args.notes_file)
+        gh('release', 'create', tag, '--repo', repo, '--draft', '--title', f'Dora {VERSION}', '--notes-file', args.notes_file)
     gh('release', 'upload', tag, '--repo', repo, '--clobber', *assets)
     # GitHub does not create a draft's new tag until publication, so the
     # /releases/tags endpoint can return 404 even after a successful upload.

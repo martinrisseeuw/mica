@@ -23,6 +23,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_request_context.h"
 #include "include/cef_parser.h"
+#include <cmath>
 #include <map>
 #include <set>
 #include "include/wrapper/cef_helpers.h"
@@ -51,6 +52,7 @@ class ChromeTabHost;
 @property BOOL pinned;
 @property NSString *pinURL;
 @property NSString *pinTitle;
+@property NSString *pinName;
 @property NSString *folderID;
 @property BOOL loading;
 @property BOOL creating;
@@ -82,12 +84,14 @@ class ChromeTabHost;
 @property NSString *activeID;
 @property NSMutableArray<SLTab *> *tabs;
 @property NSMutableArray<NSMutableDictionary *> *folders;
+@property NSMutableArray<NSString *> *recentTabIDs;
 @end
 @implementation SLSpace
-- (instancetype)init { if ((self=[super init])) { _uid=SLNewID(); _name=@"Space"; _tabs=[NSMutableArray array]; _folders=[NSMutableArray array]; } return self; }
+- (instancetype)init { if ((self=[super init])) { _uid=SLNewID(); _name=@"Space"; _tabs=[NSMutableArray array]; _folders=[NSMutableArray array]; _recentTabIDs=[NSMutableArray array]; } return self; }
 @end
 @interface SLCanvas : NSView
 @property NSColor *fill;
+@property (nonatomic) NSColor *layerFill;
 @end
 @implementation SLCanvas
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -95,17 +99,32 @@ class ChromeTabHost;
     return self;
 }
 - (BOOL)isFlipped { return YES; }
-- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; self.needsDisplay=YES; if (self.layer.borderWidth) [self.effectiveAppearance performAsCurrentDrawingAppearance:^{ self.layer.borderColor=SLThemeColor(SLPopoverBorder).CGColor; }]; }
+- (void)setLayerFill:(NSColor *)layerFill {
+    _layerFill=layerFill;
+    if (layerFill) self.wantsLayer=YES;
+    [self updateLayerFill];
+}
+- (void)updateLayerFill {
+    if (!self.layer) return;
+    if (_layerFill) [self.effectiveAppearance performAsCurrentDrawingAppearance:^{ self.layer.backgroundColor=self.layerFill.CGColor; }];
+    else self.layer.backgroundColor=nil;
+}
+- (void)viewDidMoveToWindow { [super viewDidMoveToWindow]; if (self.window) [self updateLayerFill]; }
+- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; self.needsDisplay=YES; [self updateLayerFill]; if (self.layer.borderWidth) [self.effectiveAppearance performAsCurrentDrawingAppearance:^{ self.layer.borderColor=SLThemeColor(SLPopoverBorder).CGColor; }]; }
 - (void)drawRect:(NSRect)rect {
     if ([_fill isEqual:NSColor.clearColor]) return;
     [(_fill ?: NSColor.windowBackgroundColor) setFill]; NSRectFill(NSIntersectionRect(rect,self.bounds));
 }
 - (BOOL)mouseDownCanMoveWindow { return YES; }
 @end
+typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPinDragCancel };
 @interface SLTabButton : NSButton
 @property BOOL selectedTab;
 @property BOOL hovered;
 @property BOOL iconOnly;
+@property BOOL draggable;
+@property BOOL dropHighlighted;
+@property (copy) void (^dragHandler)(SLTabButton *button, NSPoint windowPoint, SLPinDragPhase phase);
 @property NSButton *closeButton;
 @property CGFloat indent;
 @end
@@ -119,6 +138,42 @@ class ChromeTabHost;
 }
 - (void)mouseEntered:(NSEvent *)event { _hovered=YES; _closeButton.hidden=NO; self.needsDisplay=YES; }
 - (void)mouseExited:(NSEvent *)event { _hovered=NO; _closeButton.hidden=!_selectedTab; self.needsDisplay=YES; }
+- (void)mouseDown:(NSEvent *)event {
+    void (^handler)(SLTabButton *, NSPoint, SLPinDragPhase)=_dragHandler;
+    if (!_draggable || !handler || (event.modifierFlags & NSEventModifierFlagControl)) { [super mouseDown:event]; return; }
+    NSPoint start=event.locationInWindow;
+    BOOL dragging=NO;
+    while (self.window) {
+        NSEvent *next=[self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged|NSEventMaskLeftMouseUp|NSEventMaskKeyDown
+            untilDate:NSDate.distantFuture inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        if (!next) break;
+        if (next.type==NSEventTypeKeyDown) {
+            if (next.keyCode==53) {
+                if (dragging) { [NSCursor pop]; self.alphaValue=1; handler(self,NSZeroPoint,SLPinDragCancel); }
+                return;
+            }
+            continue;
+        }
+        NSPoint current=next.locationInWindow;
+        if (!dragging && std::hypot(current.x-start.x,current.y-start.y)>=4) {
+            dragging=YES; self.alphaValue=0.45; _closeButton.hidden=YES; [NSCursor.closedHandCursor push];
+        }
+        if (next.type==NSEventTypeLeftMouseUp) {
+            if (dragging) {
+                [NSCursor pop]; self.alphaValue=1;
+                handler(self,current,SLPinDragDrop);
+            } else if (NSPointInRect([self convertPoint:current fromView:nil],self.bounds)) {
+                [self sendAction:self.action to:self.target];
+            }
+            return;
+        }
+        if (dragging) {
+            [self.superview autoscroll:next];
+            handler(self,current,SLPinDragMove);
+        }
+    }
+    if (dragging) { [NSCursor pop]; self.alphaValue=1; handler(self,NSZeroPoint,SLPinDragCancel); }
+}
 - (void)drawRect:(NSRect)rect {
     if (_selectedTab || _hovered) { [SLThemeColor(_selectedTab?SLSelection:SLHover) setFill]; [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill]; }
     NSRect iconRect=NSMakeRect(_iconOnly?(self.bounds.size.width-20)/2:10+_indent, (self.bounds.size.height-18)/2,18,18);
@@ -127,7 +182,11 @@ class ChromeTabHost;
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new]; style.lineBreakMode=NSLineBreakByTruncatingTail;
         [self.title drawInRect:NSMakeRect(36+_indent,9,self.bounds.size.width-66-_indent,18) withAttributes:@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:SLThemeColor(SLText),NSParagraphStyleAttributeName:style}];
     }
-    if (self.window.firstResponder==self) { [SLThemeColor(SLSecondaryText) setStroke]; [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:6 yRadius:6] stroke]; }
+    if (_dropHighlighted) {
+        [SLThemeColor(SLAccent) setStroke];
+        NSBezierPath *ring=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:6 yRadius:6];
+        ring.lineWidth=1.5; [ring stroke];
+    } else if (self.window.firstResponder==self) { [SLThemeColor(SLSecondaryText) setStroke]; [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:6 yRadius:6] stroke]; }
 }
 @end
 
@@ -149,6 +208,7 @@ class ChromeTabHost;
 @property BOOL resizingSidebar;
 @property SLAddressPanel *addressPanel;
 @property id addressMouseMonitor;
+@property SLCanvas *viewportContainer;
 @property NSView *pageHost;
 @property NSView *home;
 @property SLCanvas *findBar;
@@ -201,6 +261,9 @@ class ChromeTabHost;
 @property NSButton *spaceActionsButton;
 @property NSScrollView *tabScroll;
 @property SLCanvas *tabList;
+@property NSMutableArray<NSDictionary *> *pinDropTargets;
+@property NSView *pinDropIndicator;
+@property (weak) SLTabButton *highlightedFolderRow;
 @property NSMutableArray<SLSpace *> *spaces;
 @property SLSpace *activeSpace;
 @property SLTab *activeTab;
@@ -231,6 +294,9 @@ class ChromeTabHost;
 @property NSInteger smokeExtensionDownloads;
 @property BOOL smokeDownloadSettled;
 @property NSString *smokeParkedPin;
+@property NSString *smokeMRUA;
+@property NSString *smokeMRUB;
+@property NSString *smokeMRUC;
 @property NSUInteger smokeAppearanceStage;
 @property NSView *smokeAppearanceGrid;
 @property NSMenu *smokeSpaceMenu;
@@ -246,6 +312,9 @@ class ChromeTabHost;
 - (BOOL)toolsDocked;
 - (void)setToolsSize:(CGFloat)size;
 - (void)endToolsResize;
+- (void)clearPinDropFeedback;
+- (void)handlePinDrag:(SLTabButton *)button windowPoint:(NSPoint)windowPoint phase:(SLPinDragPhase)phase;
+- (NSString *)displayTitleForTab:(SLTab *)tab;
 - (NSMenu *)navigationMenu;
 - (void)layout;
 - (void)save;
@@ -602,9 +671,10 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             for (NSDictionary *folder in raw[@"folders"]) [space.folders addObject:[folder mutableCopy]];
             for (NSDictionary *entry in raw[@"tabs"]) {
                 SLTab *tab=[SLTab new]; tab.uid=entry[@"id"]; tab.title=entry[@"title"]; tab.url=entry[@"url"]; tab.trustedInternal=SLTrustedExtensionURL(tab.url) || SLIsExtensionsPage(tab.url); tab.pinned=[entry[@"pinned"] boolValue];
-                tab.pinURL=entry[@"pinURL"]; tab.pinTitle=entry[@"pinTitle"]; tab.folderID=entry[@"folderID"];
+                tab.pinURL=entry[@"pinURL"]; tab.pinTitle=entry[@"pinTitle"]; tab.pinName=entry[@"pinName"]; tab.folderID=entry[@"folderID"];
                 [space.tabs addObject:tab];
             }
+            if (space.activeID.length) [space.recentTabIDs addObject:space.activeID];
             space.history=[[SLHistory alloc] initWithPath:[_profile stringByAppendingPathComponent:[NSString stringWithFormat:@"History/%@.json",space.uid]]];
             for (SLTab *tab in space.tabs) tab.favicon=[[NSImage alloc] initWithContentsOfFile:[self faviconPath:tab.url space:space]];
             [_spaces addObject:space];
@@ -632,7 +702,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1280,820) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
     _window.opaque=NO;
     _window.backgroundColor=NSColor.clearColor;
-    _window.title=@"Mica"; _window.titleVisibility=NSWindowTitleHidden; _window.titlebarAppearsTransparent=YES;
+    _window.title=@"Dora"; _window.titleVisibility=NSWindowTitleHidden; _window.titlebarAppearsTransparent=YES;
     _window.minSize=NSMakeSize(760,500); _window.delegate=self; _window.releasedWhenClosed=NO;
     _window.movableByWindowBackground=YES; [_window center]; if (!NSProcessInfo.processInfo.environment[@"SEARCHLIGHT_TEST_MODE"]) [_window setFrameAutosaveName:@"BrowserWindow"];
     _root=[[SLCanvas alloc] initWithFrame:_window.contentView.bounds]; _root.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -646,7 +716,12 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     _sidebar=[SLCanvas new]; _sidebar.fill=NSColor.clearColor; [_root addSubview:_sidebar];
     _toolbar=[SLCanvas new]; ((SLCanvas *)_toolbar).fill=NSColor.clearColor; [_root addSubview:_toolbar];
     _viewportBackdrop=[SLViewportBackdrop new]; [_root addSubview:_viewportBackdrop];
-    _pageHost=[NSView new]; _pageHost.clipsToBounds=YES; _pageHost.wantsLayer=YES; _pageHost.layer.cornerRadius=8; _pageHost.layer.masksToBounds=YES; [_root addSubview:_pageHost];
+    // Clip the shared outer viewport once on a parent container so the page,
+    // resize divider, and docked DevTools always meet on square inner seams.
+    _viewportContainer=[SLCanvas new]; _viewportContainer.fill=NSColor.clearColor;
+    SLClipViewport(_viewportContainer,15); [_root addSubview:_viewportContainer];
+    _pageHost=[NSView new]; _pageHost.clipsToBounds=YES; _pageHost.wantsLayer=YES;
+    SLClipViewport(_pageHost,0); [_viewportContainer addSubview:_pageHost];
     _backButton=[self button:@"chevron.left" label:@"Back (⌘[)" action:@selector(goBack:)];
     _forwardButton=[self button:@"chevron.right" label:@"Forward (⌘])" action:@selector(goForward:)];
     _reloadButton=[self button:@"arrow.clockwise" label:@"Reload (⌘R)" action:@selector(reload:)];
@@ -699,8 +774,9 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     NSButton *previous=[self button:@"chevron.up" label:@"Previous match" action:@selector(findPrevious:)]; previous.identifier=@"previous"; [_findBar addSubview:previous];
     NSButton *next=[self button:@"chevron.down" label:@"Next match" action:@selector(findNext:)]; next.identifier=@"next"; [_findBar addSubview:next];
     NSButton *closeFind=[self button:@"xmark" label:@"Close find" action:@selector(closeFind:)]; closeFind.identifier=@"closeFind"; [_findBar addSubview:closeFind];
-    _toolsPanel=[SLCanvas new]; [_root addSubview:_toolsPanel];
-    _toolsResizeHandle=[SLToolsResizeHandle new]; _toolsResizeHandle.hidden=YES; _toolsResizeHandle.toolTip=@"Drag to resize DevTools"; [_root addSubview:_toolsResizeHandle];
+    _toolsPanel=[SLCanvas new]; _toolsPanel.fill=NSColor.clearColor; _toolsPanel.layerFill=SLThemeColor(SLChrome);
+    SLClipViewport(_toolsPanel,0); [_viewportContainer addSubview:_toolsPanel];
+    _toolsResizeHandle=[SLToolsResizeHandle new]; _toolsResizeHandle.hidden=YES; _toolsResizeHandle.toolTip=@"Drag to resize DevTools"; [_viewportContainer addSubview:_toolsResizeHandle];
     _toolsResizeHandle.resizeBy=^(CGFloat delta,BOOL finished) {
         SLController *owner=resizeOwner; if (!owner || !owner.toolsDocked) return;
         if (!owner.resizingTools) {
@@ -775,16 +851,19 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         if ([view.identifier isEqual:@"next"]) view.frame=NSMakeRect(findWidth+118,6,28,28);
         if ([view.identifier isEqual:@"closeFind"]) view.frame=NSMakeRect(width-side-42,6,28,28);
     }
-    NSRect content=[self viewportContentRect];
-    _viewportBackdrop.frame=NSInsetRect(content,-16,-16); _viewportBackdrop.needsDisplay=YES;
+    NSRect outer=[self viewportContentRect];
+    _viewportBackdrop.frame=NSInsetRect(outer,-16,-16); _viewportBackdrop.needsDisplay=YES;
+    _viewportContainer.frame=outer;
+    SLClipViewport(_viewportContainer,15);
     BOOL docked=[self toolsDocked];
-    NSUInteger pageCorners=15,toolsCorners=0;
+    NSUInteger pageCorners=15;
     if (docked) {
-        if ([_toolsPosition isEqual:@"right"]) { pageCorners=5; toolsCorners=10; }
-        else if ([_toolsPosition isEqual:@"left"]) { pageCorners=10; toolsCorners=5; }
-        else { pageCorners=3; toolsCorners=12; }
+        if ([_toolsPosition isEqual:@"right"]) pageCorners=5;
+        else if ([_toolsPosition isEqual:@"left"]) pageCorners=10;
+        else pageCorners=3;
     }
-    SLClipViewport(_pageHost,pageCorners); SLClipViewport(_toolsPanel,toolsCorners);
+    SLClipViewport(_pageHost,0); SLClipViewport(_toolsPanel,0);
+    NSRect content=NSMakeRect(0,0,outer.size.width,outer.size.height);
     _toolsPanel.hidden=!docked;
     if (docked) {
         NSRect panel=content, divider=NSZeroRect;
@@ -833,8 +912,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     _pageHost.frame=content;
     for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) tab.container.frame=_pageHost.bounds;
     _home.frame=_pageHost.bounds;
-    NSRect surface=content;
-    NSRect screen=[_window convertRectToScreen:[_root convertRect:surface toView:nil]];
+    NSRect screen=[_window convertRectToScreen:[_viewportContainer convertRect:content toView:nil]];
     for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab->chrome) {
         bool visible=tab==_activeTab && !tab.error && !tab.closing && tab->browser && !_window.miniaturized;
         tab->chrome->Position(screen,visible,pageCorners);
@@ -859,7 +937,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (!_window || _quitting) return;
     BOOL editing=_address.currentEditor!=nil;
     if (!editing) _address.stringValue=SLDisplayAddress(_activeTab.url);
-    _window.title=[NSString stringWithFormat:@"%@ — Mica", _activeTab.title ?: @"New tab"];
+    _window.title=[NSString stringWithFormat:@"%@ — Dora", _activeTab.title ?: @"New tab"];
     _backButton.enabled=_activeTab && _activeTab->browser && _activeTab->browser->CanGoBack();
     _forwardButton.enabled=_activeTab && _activeTab->browser && _activeTab->browser->CanGoForward();
     _reloadButton.image=Icon(_activeTab.loading?@"xmark":@"arrow.clockwise");
@@ -894,9 +972,14 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 }
 - (void)showHome {
     NSMutableArray *pins=[NSMutableArray array];
-    for (SLTab *tab in _activeSpace.tabs) if (tab.pinned && !tab.closing) {
-        [pins addObject:@{@"id":tab.uid,@"title":tab.pinTitle ?: tab.title,@"image":tab.favicon ?: Icon(@"globe")}];
-    }
+    void (^appendPin)(SLTab *)=^(SLTab *tab) {
+        if (tab.pinned && !tab.closing) {
+            NSString *label=tab.pinName.length?tab.pinName:(tab.pinTitle.length?tab.pinTitle:tab.title);
+            [pins addObject:@{@"id":tab.uid,@"title":label,@"image":tab.favicon ?: Icon(@"globe")}];
+        }
+    };
+    for (SLTab *tab in _activeSpace.tabs) if (!tab.folderID.length) appendPin(tab);
+    for (NSDictionary *folder in _activeSpace.folders) for (SLTab *tab in _activeSpace.tabs) if ([tab.folderID isEqual:folder[@"id"]]) appendPin(tab);
     // Update pins without replacing the field editor or its current query.
     if ([_home isKindOfClass:SLStartPage.class] && [_home.identifier isEqual:_activeTab.uid] && !_activeTab.error) {
         [(SLStartPage *)_home setPinnedItems:pins]; return;
@@ -1013,9 +1096,12 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     [self hideAddressEditor];
     [self hideExtensionMenu];
     [self hideSuggestions];
-    if (tab.closing) return;
+    if (!tab || tab.closing) return;
     [self closeFind:nil];
     _activeTab=tab; _activeSpace.activeID=tab.uid;
+    SLSpace *ownerSpace=[self spaceForTab:tab] ?: _activeSpace;
+    [ownerSpace.recentTabIDs removeObject:tab.uid];
+    [ownerSpace.recentTabIDs addObject:tab.uid];
     for (NSMutableDictionary *folder in _activeSpace.folders) if ([folder[@"id"] isEqual:tab.folderID]) folder[@"collapsed"]=@NO;
     [_window makeFirstResponder:nil]; [self loadTab:tab]; [self refresh];
     if (tab->chrome) tab->chrome->Focus();
@@ -1062,7 +1148,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 - (void)setPinned:(BOOL)pinned tab:(SLTab *)tab {
     if (!tab.url.length) return;
     tab.pinned=pinned; tab.pinURL=pinned?tab.url:nil; tab.pinTitle=pinned?tab.title:nil;
-    if (!pinned) tab.folderID=nil;
+    if (!pinned) { tab.folderID=nil; tab.pinName=nil; }
     [self refresh];
 }
 - (void)togglePin:(id)sender { [self setPinned:!_activeTab.pinned tab:_activeTab]; }
@@ -1094,9 +1180,19 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     // Removing the child NSView lets CEF destroy it without closing our NSWindow.
     for (NSView *view in [tab.container.subviews copy]) [view removeFromSuperview];
     [tab.container removeFromSuperview]; tab.container=nil;
+    if (!_quitting) {
+        for (SLSpace *space in _spaces) [space.recentTabIDs removeObject:tab.uid];
+    }
     if (!_quitting && tab==_activeTab) {
         // Saved pins without a live page must stay closed until explicitly opened.
-        SLTab *next=nil; for (SLTab *candidate in _activeSpace.tabs) if (candidate!=tab && !candidate.closing && (!candidate.pinned || candidate->browser || candidate.creating)) { next=candidate; break; }
+        NSMutableArray<SLTab *> *eligible=[NSMutableArray array];
+        NSMutableArray<NSString *> *eligibleIDs=[NSMutableArray array];
+        for (SLTab *candidate in _activeSpace.tabs) if (candidate!=tab && !candidate.closing && (!candidate.pinned || candidate->browser || candidate.creating)) {
+            [eligible addObject:candidate]; [eligibleIDs addObject:candidate.uid];
+        }
+        NSString *nextID=SLNextTabAfterClose(_activeSpace.recentTabIDs,eligibleIDs,tab.uid);
+        SLTab *next=nil;
+        for (SLTab *candidate in eligible) if ([candidate.uid isEqual:nextID]) { next=candidate; break; }
         if (next) [self selectTab:next]; else [self addTabURL:@""];
     }
     [self refresh];
@@ -1203,7 +1299,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (![self canRemoveSpace:_activeSpace]) return;
     SLSpace *space=_activeSpace; NSAlert *alert=[NSAlert new];
     alert.messageText=[NSString stringWithFormat:@"Delete “%@”?",space.name];
-    alert.informativeText=@"This closes its tabs and removes the space from Mica. Unsaved page changes will be lost. Its website data, extensions, and a recovery copy of its tabs stay on this Mac.";
+    alert.informativeText=@"This closes its tabs and removes the space from Dora. Unsaved page changes will be lost. Its website data, extensions, and a recovery copy of its tabs stay on this Mac.";
     [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Delete Space"];
     [alert beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
         if (response==NSAlertSecondButtonReturn) [self removeConfirmedSpace:space];
@@ -1272,7 +1368,8 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         tab.toolsContainer.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         [tab.toolsWindow.contentView addSubview:tab.toolsContainer]; [tab.toolsWindow makeKeyAndOrderFront:nil];
     } else {
-        tab.toolsContainer=[NSView new]; [_toolsPanel addSubview:tab.toolsContainer];
+        tab.toolsContainer=[NSView new]; tab.toolsContainer.wantsLayer=YES; tab.toolsContainer.layer.masksToBounds=YES;
+        [_toolsPanel addSubview:tab.toolsContainer];
     }
     tab.toolsContainer.clipsToBounds=YES;
     [self layout];
@@ -1360,7 +1457,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (item.action==@selector(reload:)) { item.title=_activeTab.loading?@"Stop loading":@"Refresh"; return _activeTab.url.length>0; }
     if (item.action==@selector(makeDefaultBrowser:)) {
         BOOL isDefault=SLIsDefaultBrowser();
-        item.title=isDefault?@"Mica Is Your Default Browser":@"Make Mica Default Browser…";
+        item.title=isDefault?@"Dora Is Your Default Browser":@"Make Dora Default Browser…";
         return !isDefault && !_settingDefaultBrowser && !_quitting;
     }
     if (item.action==@selector(removeSpace:)) return [self canRemoveSpace:_activeSpace];
@@ -1470,7 +1567,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         for (SLTab *tab in space.tabs) {
             if (tab.importingSettings) continue;
             NSMutableDictionary *entry=[@{@"id":tab.uid,@"url":tab.url,@"title":tab.title,@"pinned":@(tab.pinned)} mutableCopy];
-            if (tab.pinned) { entry[@"pinURL"]=tab.pinURL ?: tab.url; entry[@"pinTitle"]=tab.pinTitle ?: tab.title; if (tab.folderID) entry[@"folderID"]=tab.folderID; }
+            if (tab.pinned) { entry[@"pinURL"]=tab.pinURL ?: tab.url; entry[@"pinTitle"]=tab.pinTitle ?: tab.title; if (tab.pinName.length) entry[@"pinName"]=tab.pinName; if (tab.folderID) entry[@"folderID"]=tab.folderID; }
             [tabs addObject:entry];
         }
         [spaces addObject:@{@"id":space.uid,@"name":space.name,@"activeTab":space.activeID ?: @"",@"tabs":tabs,@"folders":space.folders}];
@@ -1495,7 +1592,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 - (void)requestQuit {
     [_extensionImportTimer invalidate]; _extensionImportTimer=nil;
     if (_extensionImportJob) [self finishExtensionImport:NO];
-    [_sidebarAnimation invalidate]; _sidebarAnimation=nil; [_toolsResizeHandle cancelDrag]; _resizingTools=NO; _toolsResizeMoved=NO; [self hideAddressEditor]; [self hideExtensionMenu];
+    [_sidebarAnimation invalidate]; _sidebarAnimation=nil; [_toolsResizeHandle cancelDrag]; _resizingTools=NO; _toolsResizeMoved=NO; [self clearPinDropFeedback]; [self hideAddressEditor]; [self hideExtensionMenu];
     [self hideSuggestions];
     if (_smokePath.length) fprintf(stderr,"smoke: requestQuit at step %ld\n",(long)_smokeStep);
     if (_quitting) return;
@@ -1533,15 +1630,15 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     NSMenu *bar=[NSMenu new]; NSApp.mainMenu=bar;
     NSMenu *(^submenu)(NSString *)=^NSMenu *(NSString *title) { NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""]; NSMenu *menu=[[NSMenu alloc] initWithTitle:title]; item.submenu=menu; [bar addItem:item]; return menu; };
     NSEventModifierFlags cmd=NSEventModifierFlagCommand, shift=cmd|NSEventModifierFlagShift, alt=cmd|NSEventModifierFlagOption;
-    NSMenu *app=submenu(@"Mica");
-    NSMenuItem *about=[self menuItem:@"About Mica" action:@selector(orderFrontStandardAboutPanel:) key:@"" flags:0 menu:app]; about.target=NSApp;
+    NSMenu *app=submenu(@"Dora");
+    NSMenuItem *about=[self menuItem:@"About Dora" action:@selector(orderFrontStandardAboutPanel:) key:@"" flags:0 menu:app]; about.target=NSApp;
     NSMenuItem *updates=[self menuItem:@"Check for Updates…" action:@selector(checkForUpdates:) key:@"" flags:0 menu:app]; updates.target=_updates;
-    NSMenuItem *automatic=[self menuItem:@"Automatically Keep Mica Up to Date" action:@selector(toggleAutomaticUpdates:) key:@"" flags:0 menu:app]; automatic.target=_updates;
+    NSMenuItem *automatic=[self menuItem:@"Automatically Keep Dora Up to Date" action:@selector(toggleAutomaticUpdates:) key:@"" flags:0 menu:app]; automatic.target=_updates;
     [app addItem:NSMenuItem.separatorItem];
-    [self menuItem:@"Make Mica Default Browser…" action:@selector(makeDefaultBrowser:) key:@"" flags:0 menu:app];
+    [self menuItem:@"Make Dora Default Browser…" action:@selector(makeDefaultBrowser:) key:@"" flags:0 menu:app];
     [app addItem:NSMenuItem.separatorItem];
-    NSMenuItem *hide=[self menuItem:@"Hide Mica" action:@selector(hide:) key:@"h" flags:cmd menu:app]; hide.target=NSApp;
-    [app addItem:NSMenuItem.separatorItem]; NSMenuItem *quit=[self menuItem:@"Quit Mica" action:@selector(terminate:) key:@"q" flags:cmd menu:app]; quit.target=NSApp;
+    NSMenuItem *hide=[self menuItem:@"Hide Dora" action:@selector(hide:) key:@"h" flags:cmd menu:app]; hide.target=NSApp;
+    [app addItem:NSMenuItem.separatorItem]; NSMenuItem *quit=[self menuItem:@"Quit Dora" action:@selector(terminate:) key:@"q" flags:cmd menu:app]; quit.target=NSApp;
     NSMenu *file=submenu(@"File");
     [self menuItem:@"New Tab" action:@selector(newTab:) key:@"t" flags:cmd menu:file];
     [self menuItem:@"Reopen Closed Tab" action:@selector(reopenTab:) key:@"t" flags:shift menu:file];
@@ -1619,10 +1716,10 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     }
     SLTab *chrome=nil;
     for (SLTab *tab in _activeSpace.tabs) if (tab.trustedInternal && tab->browser) { chrome=tab; break; }
-    if (_smokeStep==0) { [self navigate:@"mica://extensions/"]; _smokeStep++; return; }
+    if (_smokeStep==0) { [self navigate:@"dora://extensions/"]; _smokeStep++; return; }
     if (!chrome || !chrome->browser || chrome->browser->IsLoading()) return;
     if (_smokeStep==1) {
-        if (![chrome.url isEqual:@"mica://extensions/"] || ![SLDisplayAddress(chrome.url) isEqual:@"mica://extensions/"]) { [self smokeFinish:@"Extensions manager does not preserve its Mica address"]; return; }
+        if (![chrome.url isEqual:@"dora://extensions/"] || ![SLDisplayAddress(chrome.url) isEqual:@"dora://extensions/"]) { [self smokeFinish:@"Extensions manager does not preserve its Dora address"]; return; }
         chrome->browser->GetMainFrame()->ExecuteJavaScript("chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}, e=>{document.title='Extensions:'+JSON.stringify(e.map(x=>({id:x.id,name:x.name,state:x.state})))});", "chrome://extensions/",0);
         _smokeStep++; return;
     }
@@ -1780,7 +1877,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if ([NSProcessInfo.processInfo.environment[@"SEARCHLIGHT_SMOKE_RESTORE"] isEqual:@"1"]) {
         if ([NSProcessInfo.processInfo.environment[@"SEARCHLIGHT_SMOKE_CHROME_ONLY"] isEqual:@"1"]) {
             if (_activeTab.loading || ![_activeTab.title isEqual:@"Searchlight fixture"]) return;
-            if (_sidebarWidth!=320 || !_sidebarVisible || NSMinX(_pageHost.frame)!=320 || NSMinY(_pageHost.frame)!=8 || _addressPanel.visible) { [self smokeFinish:@"Sidebar width or address-free browsing layout did not survive restart"]; return; }
+            if (_sidebarWidth!=320 || !_sidebarVisible || NSMinX(_viewportContainer.frame)!=320 || NSMinY(_viewportContainer.frame)!=8 || _addressPanel.visible) { [self smokeFinish:@"Sidebar width or address-free browsing layout did not survive restart"]; return; }
             [_smokeChecks addObject:@"Resized sidebar width and address-free browsing layout survive a clean restart"];
             [self smokeFinish:nil]; return;
         }
@@ -1788,12 +1885,12 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         NSUInteger loaded=0, pins=0;
         for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) { if (tab->browser) loaded++; if (tab.pinned) pins++; }
         if (_spaces.count!=2 || pins!=1 || loaded!=1) { [self smokeFinish:@"Session restoration or lazy loading failed"]; return; }
-        for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.pinned && (space.folders.count!=1 || ![tab.folderID isEqual:space.folders.firstObject[@"id"]] || !tab.pinURL.length)) { [self smokeFinish:@"Pinned folder or saved URL did not survive restart"]; return; }
-        [_smokeChecks addObject:@"Saved pin URL and folder membership survive restart without reopening the pin"];
+        for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.pinned && (space.folders.count!=1 || ![tab.folderID isEqual:space.folders.firstObject[@"id"]] || !tab.pinURL.length || ![tab.pinName isEqual:@"Docs & Notes"])) { [self smokeFinish:@"Pinned folder, custom name, or saved URL did not survive restart"]; return; }
+        [_smokeChecks addObject:@"Saved pin URL, custom name, and folder membership survive restart without reopening the pin"];
         if (!_adblockEnabled || ![_pausedHosts containsObject:@"example.com"]) { [self smokeFinish:@"Shield preferences were not restored"]; return; }
         if (![_toolsPosition isEqual:@"right"]) { [self smokeFinish:@"DevTools position did not persist"]; return; }
         if (_toolsWidth!=580 || _toolsHeight!=280) { [self smokeFinish:@"Resized DevTools dimensions did not survive restart"]; return; }
-        if (_sidebarWidth!=320 || NSMinX(_pageHost.frame)!=320) { [self smokeFinish:@"Resized sidebar width did not survive restart"]; return; }
+        if (_sidebarWidth!=320 || NSMinX(_viewportContainer.frame)!=320) { [self smokeFinish:@"Resized sidebar width did not survive restart"]; return; }
         [_smokeChecks addObject:@"Resized sidebar width survives restart"];
         if (!_activeSpace.history.entries.count) { [self smokeFinish:@"History did not persist"]; return; }
         for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.pinned && !tab.favicon) { [self smokeFinish:@"Cached favicon did not restore"]; return; }
@@ -1809,6 +1906,8 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     switch (_smokeStep) {
         case 0: {
             if (_activeTab->browser) { [self smokeFinish:@"Start page unexpectedly created a Chromium renderer"]; return; }
+            if (![_window.title hasSuffix:@" — Dora"] || ![NSApp.mainMenu.itemArray.firstObject.submenu.title isEqual:@"Dora"]) { [self smokeFinish:@"Window title or application menu was not renamed to Dora"]; return; }
+            [_smokeChecks addObject:@"Window title and application menu reflect Dora"];
             NSMenu *spaceMenu=[self spaceMenu]; [spaceMenu update];
             if (_spaces.count!=1 || spaceMenu.itemArray.lastObject.enabled || ![spaceMenu.itemArray.lastObject.title isEqual:@"Delete Space…"] || _spaceActionsButton.action!=@selector(showSpaceMenu:) || !NSContainsRect(_sidebar.bounds,_spaceActionsButton.frame)) { [self smokeFinish:@"Space actions menu is missing or allows deleting the last space"]; return; }
             [_smokeChecks addObject:@"Sidebar space actions expose Delete Space and protect the last space"];
@@ -1858,7 +1957,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         }
         case 40:
             if (_sidebarAnimation) return;
-            if (_sidebarReveal!=0 || !_sidebar.hidden || NSMinX(_pageHost.frame)!=8 || NSWidth(_root.bounds)-NSMaxX(_pageHost.frame)!=8) { [self smokeFinish:@"Sidebar hide animation ended at an incorrect layout"]; return; }
+            if (_sidebarReveal!=0 || !_sidebar.hidden || NSMinX(_viewportContainer.frame)!=8 || NSWidth(_root.bounds)-NSMaxX(_viewportContainer.frame)!=8) { [self smokeFinish:@"Sidebar hide animation ended at an incorrect layout"]; return; }
             if (![self smokeWindowChromeAligned]) { [self smokeFinish:@"Window controls lost alignment after hiding the sidebar"]; return; }
             [self captureView:_root filename:@"native-sidebar-hidden.png"];
             [self toggleSidebar:nil];
@@ -1872,7 +1971,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             _smokeStep=41; break;
         case 41:
             if (_sidebarAnimation) return;
-            if (_sidebarReveal!=1 || _sidebar.hidden || NSMinX(_pageHost.frame)!=216) { [self smokeFinish:@"Sidebar reveal animation ended at an incorrect layout"]; return; }
+            if (_sidebarReveal!=1 || _sidebar.hidden || NSMinX(_viewportContainer.frame)!=216) { [self smokeFinish:@"Sidebar reveal animation ended at an incorrect layout"]; return; }
             [_smokeChecks addObject:@"Sidebar animation reaches both layouts and keeps the viewport aligned"];
             [self navigate:[_smokeURL stringByAppendingString:@"docs/a%20b?query=hello%20world&flag=&repeat=one&repeat=two#section"]]; _smokeStep=46; break;
         case 46:
@@ -1928,11 +2027,11 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             {
                 SLTab *original=_activeTab;
                 [self showExtensions:nil]; SLTab *settings=_activeTab;
-                if (![settings.url isEqual:@"mica://extensions/"] || !settings.trustedInternal || (!settings.creating && !settings->browser)) { [self smokeFinish:@"Extensions manager routing failed"]; return; }
+                if (![settings.url isEqual:@"dora://extensions/"] || !settings.trustedInternal || (!settings.creating && !settings->browser)) { [self smokeFinish:@"Extensions manager routing failed"]; return; }
                 [self captureView:_root filename:@"extensions-settings.png"];
                 [self selectTab:original]; [self closeTab:settings sleep:NO];
             }
-            [_smokeChecks addObject:@"Mica extensions route opens the manager and returns to the active page"];
+            [_smokeChecks addObject:@"Dora extensions route opens the manager and returns to the active page"];
             [_smokeChecks addObject:@"Localhost navigation and page title"];
             [self togglePin:nil]; [self save];
             if (!_activeTab.pinned) { [self smokeFinish:@"Pin failed"]; return; }
@@ -1961,10 +2060,15 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             [self applyToolsPosition:@"right"];
             if (NSMinX(_toolsPanel.frame)<NSMaxX(_pageHost.frame) || ![_toolsPosition isEqual:@"right"]) { [self smokeFinish:@"Right dock layout failed"]; return; }
             {
-                CACornerMask left=kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner, right=kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner;
+                CACornerMask all=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+                CACornerMask left=kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner;
                 NSWindow *page=_activeTab->chrome->NativeWindow();
-                if (_pageHost.layer.maskedCorners!=left || _toolsPanel.layer.maskedCorners!=right || page.contentView.layer.maskedCorners!=left || page.styleMask!=NSWindowStyleMaskBorderless ||
-                    !NSEqualRects(NSInsetRect(_viewportBackdrop.frame,16,16),NSUnionRect(_pageHost.frame,_toolsPanel.frame))) { [self smokeFinish:@"Docked viewport does not share a square inner seam and one outer shadow"]; return; }
+                NSRect pageInRoot=[_viewportContainer convertRect:_pageHost.frame toView:_root];
+                NSRect toolsInRoot=[_viewportContainer convertRect:_toolsPanel.frame toView:_root];
+                if (_viewportContainer.layer.cornerRadius!=8 || _viewportContainer.layer.maskedCorners!=all || !_viewportContainer.layer.masksToBounds ||
+                    _pageHost.layer.cornerRadius!=0 || _toolsPanel.layer.cornerRadius!=0 ||
+                    page.contentView.layer.maskedCorners!=left || page.contentView.layer.cornerRadius!=8 || page.styleMask!=NSWindowStyleMaskBorderless ||
+                    !NSEqualRects(NSInsetRect(_viewportBackdrop.frame,16,16),NSUnionRect(pageInRoot,toolsInRoot))) { [self smokeFinish:@"Docked viewport does not share a square inner seam and one outer shadow"]; return; }
                 [_smokeChecks addObject:@"Page and docked DevTools share one outline with square inner corners"];
             }
             if (![self smokeResizeRightDevTools]) return;
@@ -2017,6 +2121,11 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             _activeTab->browser->GetMainFrame()->ExecuteJavaScript("document.title='Searchlight fixture'",_activeTab.url.UTF8String,0);
             [_smokeChecks addObject:@"DevTools' built-in undock opens a window and resumes a paused page on detach"];
             if (!_toolsResizeHandle.hidden) { [self smokeFinish:@"DevTools resize handle stayed visible when undocked"]; return; }
+            {
+                CACornerMask all=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+                NSWindow *page=_activeTab->chrome->NativeWindow();
+                if (page.contentView.layer.maskedCorners!=all || page.contentView.layer.cornerRadius!=8) { [self smokeFinish:@"Undocking DevTools did not restore all four rounded page corners"]; return; }
+            }
             [_activeTab.toolsWindow setContentSize:NSMakeSize(820,540)];
             {
                 NSView *cefView=_activeTab.toolsContainer.subviews.firstObject;
@@ -2072,13 +2181,29 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             if (_activeTab.loading || ![_activeTab.title isEqual:@"Searchlight fixture"]) return;
             [_smokeChecks addObject:@"Back navigation"];
             [self find:nil]; _findField.stringValue=@"fixture"; [self findNext:nil];
-            [self addTabURL:_smokeURL]; _smokeStep++; break;
+            _smokeMRUA=_activeTab.uid;
+            [self addTabURL:[_smokeURL stringByAppendingString:@"?mru=b"]]; _smokeStep++; break;
         case 5:
             if (_activeTab.loading || ![_activeTab.title isEqual:@"Searchlight fixture"]) return;
             [_smokeChecks addObject:@"Second tab loads"];
-            [self closeActiveTab:nil]; _smokeStep++; break;
+            _smokeMRUB=_activeTab.uid;
+            [self addTabURL:[_smokeURL stringByAppendingString:@"?mru=c"]]; _smokeStep=50; break;
+        case 50:
+            if (_activeTab.loading || ![_activeTab.title isEqual:@"Searchlight fixture"]) return;
+            _smokeMRUC=_activeTab.uid;
+            // Visit A -> C -> B, then close B and confirm C becomes active (not A).
+            [self selectTab:[self tabWithID:_smokeMRUA]];
+            [self selectTab:[self tabWithID:_smokeMRUC]];
+            [self selectTab:[self tabWithID:_smokeMRUB]];
+            [self closeActiveTab:nil]; _smokeStep=51; break;
+        case 51:
+            if (_closingTabs.count || _activeSpace.tabs.count!=2) return;
+            if (![_activeTab.uid isEqual:_smokeMRUC]) { [self smokeFinish:@"Closing a tab did not return to the most recently used tab"]; return; }
+            [self closeActiveTab:nil]; _smokeStep=6; break;
         case 6: {
             if (_closingTabs.count || _activeSpace.tabs.count!=1) return;
+            if (![_activeTab.uid isEqual:_smokeMRUA]) { [self smokeFinish:@"Closing the second tab did not return to the earlier tab"]; return; }
+            [_smokeChecks addObject:@"Closing a tab activates the last tab visited before it"];
             [_smokeChecks addObject:@"Closing a tab preserves window and pin"];
             NSMutableDictionary *folder=[@{@"id":SLNewID(),@"name":@"Development",@"collapsed":@NO} mutableCopy];
             [_activeSpace.folders addObject:folder];
@@ -2088,12 +2213,74 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             NSButton *toggle=[NSButton new]; toggle.identifier=folder[@"id"]; [self toggleFolder:toggle];
             for (NSView *view in _tabList.subviews) if ([view.identifier isEqual:_activeTab.uid]) { [self smokeFinish:@"Collapsed folder still shows its pin"]; return; }
             [self toggleFolder:toggle];
+            // Verify pin drag-and-drop sorting (reorder, Escape cancel, move into/out of folder).
+            SLTab *p1=[SLTab new]; p1.url=[_smokeURL stringByAppendingString:@"pin-a"]; p1.title=@"Pin Alpha"; p1.pinned=YES; p1.pinURL=p1.url; p1.pinTitle=p1.title;
+            SLTab *p2=[SLTab new]; p2.url=[_smokeURL stringByAppendingString:@"pin-b"]; p2.title=@"Pin Beta"; p2.pinned=YES; p2.pinURL=p2.url; p2.pinTitle=p2.title;
+            [_activeSpace.tabs addObject:p1]; [_activeSpace.tabs addObject:p2]; [self refresh]; [_root layoutSubtreeIfNeeded];
+            SLTabButton *(^rowFor)(NSString *)=^SLTabButton *(NSString *uid) {
+                for (NSView *view in self.tabList.subviews) if ([view.identifier isEqual:uid]) return (SLTabButton *)view;
+                return nil;
+            };
+            void (^dragRow)(NSString *, NSPoint, BOOL)=^(NSString *uid, NSPoint targetInList, BOOL cancel) {
+                SLTabButton *btn=rowFor(uid);
+                NSPoint start=[self.tabList convertPoint:NSMakePoint(NSMidX(btn.frame),NSMidY(btn.frame)) toView:nil];
+                NSPoint end=[self.tabList convertPoint:targetInList toView:nil];
+                NSEvent *down=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:start modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber context:nil eventNumber:9 clickCount:1 pressure:1];
+                NSEvent *drag=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:end modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber context:nil eventNumber:9 clickCount:1 pressure:1];
+                NSEvent *finish=cancel
+                    ? [NSEvent keyEventWithType:NSEventTypeKeyDown location:end modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber context:nil characters:@"\x1b" charactersIgnoringModifiers:@"\x1b" isARepeat:NO keyCode:53]
+                    : [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:end modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber context:nil eventNumber:9 clickCount:1 pressure:0];
+                [NSApp postEvent:drag atStart:NO];
+                [NSApp postEvent:finish atStart:NO];
+                [btn mouseDown:down];
+            };
+            if (NSMinY(rowFor(p1.uid).frame)>=NSMinY(rowFor(p2.uid).frame)) { [self smokeFinish:@"Initial pin order mismatch"]; return; }
+            dragRow(p2.uid,NSMakePoint(40,NSMinY(rowFor(p1.uid).frame)+4),NO);
+            if (NSMinY(rowFor(p2.uid).frame)>=NSMinY(rowFor(p1.uid).frame)) { [self smokeFinish:@"Dragging a pinned tab did not reorder it"]; return; }
+            dragRow(p1.uid,NSMakePoint(40,NSMinY(rowFor(p2.uid).frame)+4),YES);
+            if (NSMinY(rowFor(p2.uid).frame)>=NSMinY(rowFor(p1.uid).frame)) { [self smokeFinish:@"Escape did not cancel a pinned tab drag"]; return; }
+            SLTabButton *folderRow=rowFor(folder[@"id"]);
+            dragRow(p2.uid,NSMakePoint(40,NSMidY(folderRow.frame)),NO);
+            if (![p2.folderID isEqual:folder[@"id"]] || NSMinY(rowFor(p2.uid).frame)>=NSMinY(rowFor(_activeTab.uid).frame)) { [self smokeFinish:@"Dragging a pin onto a folder did not move it into the folder"]; return; }
+            dragRow(p2.uid,NSMakePoint(40,NSMaxY(rowFor(_activeTab.uid).frame)-4),NO);
+            if (NSMinY(rowFor(_activeTab.uid).frame)>=NSMinY(rowFor(p2.uid).frame)) { [self smokeFinish:@"Dragging a pin inside a folder did not reorder it"]; return; }
+            dragRow(p2.uid,NSMakePoint(40,NSMinY(rowFor(p1.uid).frame)+4),NO);
+            if (p2.folderID.length || NSMinY(rowFor(p2.uid).frame)>=NSMinY(rowFor(p1.uid).frame)) { [self smokeFinish:@"Dragging a pin out of a folder failed"]; return; }
+            [self closeTab:p1 sleep:NO]; [self closeTab:p2 sleep:NO];
+            [_smokeChecks addObject:@"Pinned tabs can be dragged to reorder and moved into or out of folders, and Escape cancels drags"];
+            // Verify Rename Pin sheet and persistence across title updates.
+            NSMenu *pinMenu=[self tabMenu:_activeTab];
+            BOOL hasRename=NO; for (NSMenuItem *item in pinMenu.itemArray) if (item.action==@selector(renamePin:)) hasRename=YES;
+            if (!hasRename) { [self smokeFinish:@"Pinned tab context menu is missing Rename Pin"]; return; }
+            NSMenuItem *renameItem=[NSMenuItem new]; renameItem.representedObject=_activeTab.uid;
+            [self renamePin:renameItem];
+            if (!_window.attachedSheet) { [self smokeFinish:@"Rename Pin did not present a sheet"]; return; }
+            NSMutableArray<NSView *> *sheetViews=[NSMutableArray arrayWithObject:_window.attachedSheet.contentView];
+            NSTextField *renameField=nil;
+            for (NSUInteger i=0;i<sheetViews.count;i++) {
+                NSView *view=sheetViews[i]; [sheetViews addObjectsFromArray:view.subviews];
+                if ([view isKindOfClass:NSTextField.class] && ((NSTextField *)view).isEditable) { renameField=(NSTextField *)view; break; }
+            }
+            if (!renameField) { [self smokeFinish:@"Rename Pin sheet has no editable text field"]; return; }
+            renameField.stringValue=@"  Docs & Notes  ";
+            [_window endSheet:_window.attachedSheet returnCode:NSAlertFirstButtonReturn];
+            _smokeStep=52; break;
+        }
+        case 52: {
+            if (_window.attachedSheet) return;
+            SLTabButton *row=nil; for (NSView *view in _tabList.subviews) if ([view.identifier isEqual:_activeTab.uid]) row=(SLTabButton *)view;
+            if (![_activeTab.pinName isEqual:@"Docs & Notes"] || ![row.title isEqual:@"Docs & Notes"] || ![row.toolTip containsString:@"Searchlight fixture"]) {
+                [self smokeFinish:@"Renaming a pin did not update its sidebar title or tooltip"]; return;
+            }
+            NSMenuItem *savePin=[NSMenuItem new]; savePin.representedObject=_activeTab.uid; [self updatePin:savePin];
+            if (![_activeTab.pinName isEqual:@"Docs & Notes"]) { [self smokeFinish:@"Save Current URL to Pin cleared the custom pin name"]; return; }
+            [_smokeChecks addObject:@"Pinned tabs can be renamed and retain their custom name in the sidebar and tooltip"];
             SLTab *parked=[SLTab new]; parked.url=[_smokeURL stringByAppendingString:@"second"]; parked.title=@"Saved pin"; parked.pinned=YES; parked.pinURL=parked.url; parked.pinTitle=parked.title;
             _smokeParkedPin=parked.uid; [_activeSpace.tabs addObject:parked]; [self refresh];
             [_smokeChecks addObject:@"Pins render as named rows and move into collapsible folders"];
             NSEvent *close=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:_window.windowNumber context:nil characters:@"w" charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:13];
             if (![NSApp.mainMenu performKeyEquivalent:close]) { [self smokeFinish:@"Command-W was not handled"]; return; }
-            _smokeStep++; break;
+            _smokeStep=7; break;
         }
         case 7:
             if (_closingTabs.count || _activeTab.url.length) return;
@@ -2107,7 +2294,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
             {
                 NSButton *shortcut=nil;
                 for (NSView *view in _home.subviews) if ([view isKindOfClass:NSButton.class] && [self tabWithID:view.identifier].pinned) shortcut=(NSButton *)view;
-                if (!shortcut) { [self smokeFinish:@"Pinned shortcut missing from New Tab"]; return; }
+                if (!shortcut || ![shortcut.title isEqual:@"Docs & Notes"]) { [self smokeFinish:@"Pinned shortcut missing or did not show custom pin name on New Tab"]; return; }
                 NSUInteger count=_activeSpace.tabs.count;
                 [shortcut performClick:nil];
                 if (!_activeTab.pinned || _activeSpace.tabs.count!=count) { [self smokeFinish:@"Pinned shortcut duplicated its tab"]; return; }

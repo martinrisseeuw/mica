@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble Mica; use --identity for Developer ID signing, otherwise local ad-hoc."""
+"""Assemble Dora; use --identity for Developer ID signing, otherwise local ad-hoc."""
 import argparse
 import json
 import os
@@ -35,7 +35,7 @@ def write_plist(path, name, identifier, helper=False):
     info = dict(CFBundleExecutable=name, CFBundleName=name, CFBundleDisplayName=name,
                 CFBundleIdentifier=identifier, CFBundleVersion=BUILD, CFBundleShortVersionString=VERSION,
                 CFBundlePackageType='APPL', LSMinimumSystemVersion='13.0', NSHighResolutionCapable=True,
-                NSPrincipalClass='NSApplication', NSHumanReadableCopyright='Mica. Chromium components are provided under their respective licenses.')
+                NSPrincipalClass='NSApplication', NSHumanReadableCopyright='Dora. Chromium components are provided under their respective licenses.')
     if helper:
         info['LSUIElement'] = True
     else:
@@ -46,7 +46,7 @@ def write_plist(path, name, identifier, helper=False):
                     SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True,
                     SUSignedFeedFailureExpirationInterval=0)
         info['CFBundleURLTypes'] = [dict(CFBundleURLName='Web URLs', CFBundleTypeRole='Viewer', CFBundleURLSchemes=['http', 'https'])]
-        info.update(CFBundleIconFile='Mica', NSCameraUsageDescription='Allow camera access to websites you choose.',
+        info.update(CFBundleIconFile='Dora', NSCameraUsageDescription='Allow camera access to websites you choose.',
                     NSMicrophoneUsageDescription='Allow microphone access to websites you choose.')
     path.write_bytes(plistlib.dumps(info))
 
@@ -55,28 +55,28 @@ def assemble(app, signing_identity):
     contents = app / 'Contents'
     for directory in ('MacOS', 'Resources', 'Frameworks'):
         (contents / directory).mkdir(parents=True)
-    shutil.copy2(ROOT / 'build/Mica', contents / 'MacOS/Mica')
-    write_plist(contents / 'Info.plist', 'Mica', BUNDLE_ID)
+    shutil.copy2(ROOT / 'build/Dora', contents / 'MacOS/Dora')
+    write_plist(contents / 'Info.plist', 'Dora', BUNDLE_ID)
     framework = contents / 'Frameworks/Chromium Embedded Framework.framework'
     shutil.copytree(ROOT / 'vendor/cef/Release' / framework.name, framework, symlinks=True)
     sparkle = contents / 'Frameworks/Sparkle.framework'
     shutil.copytree(ROOT / 'vendor/sparkle/Sparkle.framework', sparkle, symlinks=True)
     helpers = []
     for suffix, bundle_suffix, role in [('', '', 'helper'), (' (Alerts)', '.alerts', 'helper'), (' (GPU)', '.gpu', 'gpu'), (' (Plugin)', '.plugin', 'helper'), (' (Renderer)', '.renderer', 'renderer')]:
-        name = 'Mica Helper' + suffix
+        name = 'Dora Helper' + suffix
         helper = contents / 'Frameworks' / (name + '.app')
         binary = helper / 'Contents/MacOS' / name
         binary.parent.mkdir(parents=True)
-        shutil.copy2(ROOT / 'build/MicaHelper', binary)
+        shutil.copy2(ROOT / 'build/DoraHelper', binary)
         write_plist(helper / 'Contents/Info.plist', name, BUNDLE_ID + '.helper' + bundle_suffix, True)
         helpers.append((helper, role))
     for name in ('LICENSE.txt', 'CREDITS.html'):
         shutil.copy2(ROOT / 'vendor/cef' / name, contents / 'Resources' / name)
-    shutil.copy2(ROOT / 'LICENSE', contents / 'Resources/LICENSE-Mica.txt')
+    shutil.copy2(ROOT / 'LICENSE', contents / 'Resources/LICENSE-Dora.txt')
     shutil.copy2(ROOT / 'vendor/sparkle/LICENSE', contents / 'Resources/LICENSE-Sparkle.txt')
     shutil.copy2(ROOT / 'vendor/leveldb-1.23/LICENSE', contents / 'Resources/LICENSE-LevelDB.txt')
     shutil.copy2(ROOT / 'vendor/snappy-1.2.2/COPYING', contents / 'Resources/LICENSE-Snappy.txt')
-    for name in ('shield-rules.json', 'LICENSE-Search.txt', 'devtools-host.js', 'Mica.icns'):
+    for name in ('shield-rules.json', 'LICENSE-Search.txt', 'devtools-host.js', 'Dora.icns'):
         shutil.copy2(ROOT / 'resources' / name, contents / 'Resources' / name)
 
     def sign(path, role=None):
@@ -98,7 +98,7 @@ def assemble(app, signing_identity):
             sign(library)
     sign(framework)
     # Retain Sparkle's sandbox entitlements on its XPC helpers while signing
-    # everything with Mica's Developer ID for hardened-runtime validation.
+    # everything with Dora's Developer ID for hardened-runtime validation.
     for nested in sorted(sparkle.rglob('*'), key=lambda p: len(p.parts), reverse=True):
         if nested.is_symlink():
             continue
@@ -117,7 +117,7 @@ def assemble(app, signing_identity):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     local_identity = ROOT / '.tools/signing-identity'
-    default_identity = os.environ.get('MICA_SIGNING_IDENTITY') or (local_identity.read_text().strip() if local_identity.exists() else None)
+    default_identity = os.environ.get('DORA_SIGNING_IDENTITY') or os.environ.get('MICA_SIGNING_IDENTITY') or (local_identity.read_text().strip() if local_identity.exists() else None)
     parser.add_argument('--identity', default=default_identity)
     parser.add_argument('--remember', action='store_true', help='Remember this public identity for subsequent local builds')
     parser.add_argument('--adhoc', action='store_true', help='Explicitly make an unsigned development build')
@@ -127,12 +127,12 @@ def main():
         parser.error('--remember requires a Developer ID Application identity')
     dist = ROOT / 'dist'
     dist.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.mica-stage-', dir=dist) as directory:
-        app = pathlib.Path(directory) / 'Mica.app'
+    with tempfile.TemporaryDirectory(prefix='.dora-stage-', dir=dist) as directory:
+        app = pathlib.Path(directory) / 'Dora.app'
         assemble(app, selected)
-        target = dist / 'Mica.app'
+        target = dist / 'Dora.app'
         # Preserve the previous complete bundle while replacing the build.
-        previous = dist / 'Mica.previous.app'
+        previous = dist / 'Dora.previous.app'
         if previous.exists():
             shutil.rmtree(previous)
         if target.exists():

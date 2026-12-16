@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Find through native key events in an isolated Mica profile."""
+"""Check Find through native key events in an isolated Dora profile."""
 import argparse
 import http.server
 import json
@@ -11,7 +11,7 @@ import threading
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--app', type=pathlib.Path, default=ROOT / 'dist/Mica.app')
+parser.add_argument('--app', type=pathlib.Path, default=ROOT / 'dist/Dora.app')
 options = parser.parse_args()
 
 
@@ -42,7 +42,7 @@ try:
                    SEARCHLIGHT_SMOKE_URL=f'http://127.0.0.1:{server.server_port}/',
                    SEARCHLIGHT_SMOKE_RESULT=str(result), MICA_FIND_PROBE='1')
         with (artifact / 'find-smoke.log').open('w') as log:
-            app = subprocess.Popen([str(options.app / 'Contents/MacOS/Mica')],
+            app = subprocess.Popen([str(options.app / 'Contents/MacOS/Dora')],
                                    env=env, stdout=log, stderr=log)
             try:
                 code = app.wait(timeout=65)

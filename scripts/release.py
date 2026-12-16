@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a shareable Developer ID signed, notarized and stapled Mica DMG.
+"""Build a shareable Developer ID signed, notarized and stapled Dora DMG.
 
 Credentials stay in a local notarytool Keychain profile. --preview creates an
 explicitly unnotarized local disk image to inspect the packaging without them.
@@ -46,28 +46,28 @@ def main():
     dist.mkdir(exist_ok=True)
     logs = ROOT / 'artifacts/release'
     logs.mkdir(parents=True, exist_ok=True)
-    name = f'Mica-{VERSION}-arm64' + ('-unnotarized' if args.preview else '')
-    with tempfile.TemporaryDirectory(prefix='.mica-release-', dir=dist) as directory:
+    name = f'Dora-{VERSION}-arm64' + ('-unnotarized' if args.preview else '')
+    with tempfile.TemporaryDirectory(prefix='.dora-release-', dir=dist) as directory:
         staging = pathlib.Path(directory)
         payload = staging / 'payload'
         payload.mkdir()
-        app = payload / 'Mica.app'
+        app = payload / 'Dora.app'
         assemble(app, selected)
         if not args.preview:
-            archive = staging / 'Mica.zip'
+            archive = staging / 'Dora.zip'
             run('ditto', '-c', '-k', '--keepParent', app, archive)
             notarize(archive, args.notary_profile, logs)
             run('xcrun', 'stapler', 'staple', app)
             run('xcrun', 'stapler', 'validate', app)
             run('spctl', '--assess', '--type', 'execute', '--verbose=2', app)
         (payload / 'Applications').symlink_to('/Applications')
-        (payload / 'Install Mica.txt').write_text(
-            'Drag Mica into Applications. Requires Apple Silicon and macOS 13 or later.\n'
-            'Install 1Password through Extensions in Mica. To connect the desktop app,\n'
-            'add Mica in 1Password Settings > Browser after installation.\n' +
+        (payload / 'Install Dora.txt').write_text(
+            'Drag Dora into Applications. Requires Apple Silicon and macOS 13 or later.\n'
+            'Install 1Password through Extensions in Dora. To connect the desktop app,\n'
+            'add Dora in 1Password Settings > Browser after installation.\n' +
             ('\nLOCAL PREVIEW: this disk image is not notarized for distribution.\n' if args.preview else ''))
         image = staging / (name + '.dmg')
-        run('hdiutil', 'create', '-volname', 'Mica', '-srcfolder', payload, '-format', 'UDZO', '-ov', image)
+        run('hdiutil', 'create', '-volname', 'Dora', '-srcfolder', payload, '-format', 'UDZO', '-ov', image)
         run('hdiutil', 'verify', image)
         if not args.preview:
             run('codesign', '--force', '--sign', selected, '--timestamp', image)
@@ -80,11 +80,11 @@ def main():
         checksum = hashlib.file_digest(output.open('rb'), 'sha256').hexdigest()
         output.with_suffix('.dmg.sha256').write_text(f'{checksum}  {output.name}\n')
         if not args.preview:
-            installed = dist / 'Mica-notarized.app'
+            installed = dist / 'Dora-notarized.app'
             if installed.exists():
                 shutil.rmtree(installed)
             shutil.copytree(app, installed, symlinks=True)
-            notes = args.notes_file.read_text() if args.notes_file else f'Mica {VERSION}: improvements and fixes.'
+            notes = args.notes_file.read_text() if args.notes_file else f'Dora {VERSION}: improvements and fixes.'
             feed = write_feed(output, VERSION, BUILD, notes, dist / 'updates' / VERSION / 'appcast.xml')
             print(feed)
         print(output)

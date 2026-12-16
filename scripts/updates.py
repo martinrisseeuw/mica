@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create and verify the signed Sparkle feed for a completed Mica release."""
+"""Create and verify the signed Sparkle feed for a completed Dora release."""
 import base64
 from datetime import datetime, timezone
 from email.utils import format_datetime
@@ -35,17 +35,17 @@ def write_feed(archive, version, build, notes, output):
     config = configuration()
     account = config['keychainAccount']
     if sparkle_tool('generate_keys', '--account', account, '-p') != config['publicEDKey']:
-        raise ValueError('Signing key does not match the public key embedded in Mica')
+        raise ValueError('Signing key does not match the public key embedded in Dora')
     signature = sparkle_tool('sign_update', '--account', account, '-p', archive)
     sparkle_tool('sign_update', '--account', account, '--verify', archive, signature)
     rss = ET.Element('rss', {'version': '2.0'})
     channel = ET.SubElement(rss, 'channel')
-    ET.SubElement(channel, 'title').text = 'Mica updates'
+    ET.SubElement(channel, 'title').text = 'Dora updates'
     ET.SubElement(channel, 'link').text = f'https://github.com/{config["repository"]}/releases'
-    ET.SubElement(channel, 'description').text = 'Signed updates for Mica for macOS.'
+    ET.SubElement(channel, 'description').text = 'Signed updates for Dora for macOS.'
     ET.SubElement(channel, f'{{{NS}}}bundleIdentifier').text = 'nl.martnr.mica'
     item = ET.SubElement(channel, 'item')
-    ET.SubElement(item, 'title').text = f'Mica {version}'
+    ET.SubElement(item, 'title').text = f'Dora {version}'
     ET.SubElement(item, 'pubDate').text = format_datetime(datetime.now(timezone.utc), usegmt=True)
     ET.SubElement(item, f'{{{NS}}}version').text = str(build)
     ET.SubElement(item, f'{{{NS}}}shortVersionString').text = version

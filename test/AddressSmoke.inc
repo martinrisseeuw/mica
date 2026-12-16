@@ -20,7 +20,7 @@
     if (![_activeTab.url isEqual:url] || ![String(_activeTab->browser->GetMainFrame()->GetURL()) isEqual:url] || ![_address.stringValue isEqual:url]) {
         [self smokeFinish:@"Address bar lost the page path, query parameters or fragment"]; return NO;
     }
-    if (_addressPanel.visible || NSMinY(_pageHost.frame)!=8) { [self smokeFinish:@"Browsing still shows an address bar or reserves the old top bar"]; return NO; }
+    if (_addressPanel.visible || NSMinY(_viewportContainer.frame)!=8) { [self smokeFinish:@"Browsing still shows an address bar or reserves the old top bar"]; return NO; }
     NSButton *selected=nil;
     for (NSView *row in _tabList.subviews) if ([row.identifier isEqual:_activeTab.uid]) selected=(NSButton *)row;
     [selected performClick:nil];

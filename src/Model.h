@@ -21,3 +21,6 @@ double SLSidebarWidth(id value);
 double SLDevToolsWidth(id value);
 double SLDevToolsHeight(id value);
 double SLDevToolsSplit(double preferred, double available, BOOL sideDock, double *minOut, double *maxOut);
+NSString *SLSanitizePinName(id value);
+NSArray<NSString *> *SLReorderPinnedTabIDs(NSArray<NSDictionary *> *tabs, NSString *tabID, NSString *targetFolderID, NSInteger targetIndex);
+NSString *SLNextTabAfterClose(NSArray<NSString *> *recentIDs, NSArray<NSString *> *eligibleIDs, NSString *closingID);

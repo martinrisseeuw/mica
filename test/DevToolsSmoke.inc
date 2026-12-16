@@ -15,10 +15,13 @@
         ![_toolsResizeHandle.accessibilityLabel isEqual:label]) {
         [self smokeFinish:@"DevTools resize handle state or accessibility metadata is incorrect"]; return NO;
     }
-    NSRect expectedPage=[_window convertRectToScreen:[_root convertRect:_pageHost.frame toView:nil]];
+    NSRect pageInRoot=[_viewportContainer convertRect:_pageHost.frame toView:_root];
+    NSRect toolsInRoot=[_viewportContainer convertRect:_toolsPanel.frame toView:_root];
+    NSRect expectedPage=[_window convertRectToScreen:[_root convertRect:pageInRoot toView:nil]];
     NSWindow *page=_activeTab->chrome?_activeTab->chrome->NativeWindow():nil;
     if (!NSEqualRects(_activeTab.toolsContainer.frame,_toolsPanel.bounds) ||
-        !NSEqualRects(NSInsetRect(_viewportBackdrop.frame,16,16),NSUnionRect(_pageHost.frame,_toolsPanel.frame)) ||
+        !NSEqualRects(_viewportContainer.frame,NSInsetRect(_viewportBackdrop.frame,16,16)) ||
+        !NSEqualRects(_viewportContainer.frame,NSUnionRect(pageInRoot,toolsInRoot)) ||
         (page && !NSEqualRects(page.frame,expectedPage))) {
         [self smokeFinish:@"DevTools resize handle broke viewport geometry or page child-window alignment"]; return NO;
     }
@@ -26,13 +29,32 @@
     NSPoint rootPoint=[_toolsResizeHandle convertPoint:center toView:_root];
     NSPoint screenPoint=[_window convertPointToScreen:[_toolsResizeHandle convertPoint:center toView:nil]];
     NSView *hit=[_root.superview hitTest:[_toolsResizeHandle convertPoint:center toView:_root.superview.superview]];
-    if (hit!=_toolsResizeHandle || NSPointInRect(rootPoint,_pageHost.frame) || NSPointInRect(rootPoint,_toolsPanel.frame) ||
+    if (hit!=_toolsResizeHandle || NSPointInRect(rootPoint,pageInRoot) || NSPointInRect(rootPoint,toolsInRoot) ||
         (page && NSPointInRect(screenPoint,page.frame))) {
         [self smokeFinish:@"DevTools resize handle is occluded or not hit-testable"]; return NO;
     }
     NSView *cefView=_activeTab.toolsContainer.subviews.firstObject;
+    if (!_activeTab.toolsContainer.wantsLayer || !_activeTab.toolsContainer.layer.masksToBounds) {
+        [self smokeFinish:@"Docked DevTools container is not clipped"]; return NO;
+    }
     if (cefView && !NSEqualRects(cefView.frame,_activeTab.toolsContainer.bounds)) {
         [self smokeFinish:@"DevTools child view did not resize with its panel"]; return NO;
+    }
+    CACornerMask all=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+    if (_viewportContainer.layer.cornerRadius!=8 || _viewportContainer.layer.maskedCorners!=all || !_viewportContainer.layer.masksToBounds ||
+        _pageHost.layer.cornerRadius!=0 || _toolsPanel.layer.cornerRadius!=0) {
+        [self smokeFinish:@"Docked viewport container or inner panes have unexpected corner rounding"]; return NO;
+    }
+    if (page) {
+        BOOL flipped=page.contentView.layer.contentsAreFlipped;
+        CACornerMask expectedMask=all;
+        if ([_toolsPosition isEqual:@"right"]) expectedMask=kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner;
+        else if ([_toolsPosition isEqual:@"left"]) expectedMask=kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner;
+        else expectedMask=flipped?(kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner):(kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner);
+        if (page.contentView.layer.cornerRadius!=8 || page.contentView.layer.maskedCorners!=expectedMask || !page.contentView.layer.masksToBounds ||
+            page.styleMask!=NSWindowStyleMaskBorderless) {
+            [self smokeFinish:@"Page child window corners do not match the docked DevTools position"]; return NO;
+        }
     }
     return YES;
 }

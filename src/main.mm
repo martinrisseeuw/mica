@@ -42,7 +42,7 @@ public:
         for (const auto &argument : arguments) [urls addObject:[NSString stringWithUTF8String:argument.ToString().c_str()] ?: @""];
         [activeBrowserController openExternalURLArguments:urls];
         [NSApp activateIgnoringOtherApps:YES];
-        for (NSWindow *window in NSApp.windows) if ([window.title containsString:@"Mica"]) [window makeKeyAndOrderFront:nil];
+        for (NSWindow *window in NSApp.windows) if ([window.title containsString:@"Dora"]) [window makeKeyAndOrderFront:nil];
         return true;
     }
 private:
@@ -86,7 +86,7 @@ int main(int argc, char *argv[]) {
         if ([configuration[@"needsChoice"] boolValue]) {
             [NSApp activateIgnoringOtherApps:YES];
             NSAlert *choice=[NSAlert new];
-            choice.messageText=@"Welcome to Mica";
+            choice.messageText=@"Welcome to Dora";
             choice.informativeText=@"Your earlier Searchlight data is still on this Mac. Start Fresh creates a new profile and leaves that data untouched. Keep My Data reuses your tabs and website sign-ins; macOS may ask you to allow access to their encryption key.";
             [choice addButtonWithTitle:@"Start Fresh"];
             [choice addButtonWithTitle:@"Keep My Data"];

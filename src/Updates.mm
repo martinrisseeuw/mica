@@ -19,7 +19,7 @@
     if (!_enabled || _started) return;
     NSError *error=nil;
     _started=[_controller.updater startUpdater:&error];
-    if (!_started) { NSLog(@"Mica updater could not start: %@",error.localizedDescription); return; }
+    if (!_started) { NSLog(@"Dora updater could not start: %@",error.localizedDescription); return; }
     // Sparkle owns the schedule and preferences; check once on launch too.
     if (_controller.updater.automaticallyChecksForUpdates) [_controller.updater checkForUpdatesInBackground];
 }

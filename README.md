@@ -1,29 +1,29 @@
-# Mica
+# Dora
 
 A native macOS browser for development, inspired by Search's compact interface. AppKit draws the resizable sidebar, tab address editor, history/search overlay, extension menu, and start page. Page-only CEF Views supply Chromium and Chrome DevTools, without a second browser toolbar or tab strip. There is no Electron, Node runtime, or web-rendered browser interface.
 
-[Download Mica for macOS](https://github.com/martinrisseeuw/mica-releases/releases/latest) · [Report an issue](https://github.com/martinrisseeuw/mica/issues) · [MIT license](LICENSE)
+[Download Dora for macOS](https://github.com/martinrisseeuw/mica-releases/releases/latest) · [Report an issue](https://github.com/martinrisseeuw/mica/issues) · [MIT license](LICENSE)
 
-This repository contains Mica's source code. Signed, notarized installers and the
+This repository contains Dora's source code (formerly Mica). Signed, notarized installers and the
 automatic-update feed are published separately in
 [mica-releases](https://github.com/martinrisseeuw/mica-releases).
 
 ## Run
 
-Open `dist/Mica.app`. This build targets **Apple Silicon Macs running macOS 13 or later**. The ordinary build is a local development app. Use the release script below to produce a signed, notarized distribution.
+Open `dist/Dora.app`. This build targets **Apple Silicon Macs running macOS 13 or later**. The ordinary build is a local development app. Use the release script below to produce a signed, notarized distribution.
 
 ```sh
-open dist/Mica.app
+open dist/Dora.app
 ```
 
 ## Automatic updates
 
-From Mica 0.2.8 onward, signed releases check for updates on launch and hourly,
-download them in the background, and install them when Mica quits. The browser's
+From version 0.2.8 onward, signed releases check for updates on launch and hourly,
+download them in the background, and install them when Dora quits. The browser's
 normal CEF shutdown saves the session and closes its pages before replacement.
-Use **Mica → Check for Updates…** for an immediate check, or **Automatically Keep
-Mica Up to Date** to change the automatic-update preference. Sparkle persists the
-preference; Mica does not reset it on launch. System profiling is disabled.
+Use **Dora → Check for Updates…** for an immediate check, or **Automatically Keep
+Dora Up to Date** to change the automatic-update preference. Sparkle persists the
+preference; Dora does not reset it on launch. System profiling is disabled.
 
 The [public release repository](https://github.com/martinrisseeuw/mica-releases)
 contains only installers, checksums, and the signed update feed. Both feed and
@@ -32,25 +32,25 @@ archive signatures are verified before extraction. An installation older than
 
 ## Included
 
-- Real Chromium pages and Chrome DevTools docked at the bottom by default, with saved bottom, right, left, or separate-window placement. DevTools' own Dock side controls and Mica's menu stay synchronized. Includes Inspect Element.
+- Real Chromium pages and Chrome DevTools docked at the bottom by default, with saved bottom, right, left, or separate-window placement. DevTools' own Dock side controls and Dora's menu stay synchronized. Includes Inspect Element.
 - On-demand address/search editor with localhost, ports, IPv4/IPv6 loopback, HTTPS URLs, and DuckDuckGo search. Click the selected sidebar tab or press Command-L to open it with the complete URL selected, including paths, query parameters, and fragments. Click again to edit part of it; Copy link copies the current page URL. Return opens the edited address in the same tab, and Escape or clicking outside dismisses the editor. Local history suggests URLs and titles per space, selects an inline completion, and switches to an existing tab when possible.
 - Minimal light sidebar from the [Paper design](https://app.paper.design/file/01M893AJRGZKRCEM7YG87V6Q5R/p-1-0): named pinned rows and collapsible folders above a divider, regular tabs below, favicon icons, active/hover close buttons, duplicate/reopen/close, and manual tab unloading.
 - Default-on ad and tracker blocking, with per-site pause in the Privacy menu.
-- A native, minimal start page from Paper: Mica mark, large focused search field, up to six pins from the current space, and keyboard hints. Pin shortcuts select the existing saved tab without creating a duplicate. New Tab reuses the current space's empty tab, including after session restoration.
+- A native, minimal start page from Paper: Dora wordmark and mark, large focused search field, up to six pins from the current space, and keyboard hints. Pin shortcuts select the existing saved tab without creating a duplicate. New Tab reuses the current space's empty tab, including after session restoration.
 - Named spaces with separate cookies, website storage, history, favicon caches, and extension profiles.
 - Saved tabs, pins, active space, window size, sidebar visibility, and sidebar width. Drag the sidebar’s right edge between 160 and 360 pt. Back, Forward, Refresh, and the sidebar toggle share one row beside the traffic lights; below 216 pt they move into a navigation “…” menu. The page fills the top of the window while the sidebar is visible. Restored inactive tabs load only when selected.
 - Back/forward, reload, reload without cache, zoom, find in page, native download save dialogs, and recoverable network error pages.
 - Light and dark appearances that follow macOS, a subtly translucent sidebar, and accessible AppKit controls. Sidebar toggling slides over 180 ms with ease-out timing, supports reversal during motion, and respects macOS Reduce Motion.
-- `mica://extensions/` shows installed extensions in the current space, including enable/disable, details, permissions, removal, and keyboard shortcuts. The Extensions menu links to the official 1Password listing and Chrome Web Store.
+- `dora://extensions/` shows installed extensions in the current space, including enable/disable, details, permissions, removal, and keyboard shortcuts. The Extensions menu links to the official 1Password listing and Chrome Web Store.
 
-Right-click a tab for its actions. **⌘W or the pin's × closes its live page**, keeps the saved pin, and resets its URL to the saved destination. Closed pins stay closed until selected; they are skipped when selecting another tab after a close. **Remove pinned tab** deletes the saved row. **Save Current URL to Pin** changes its saved destination. Ordinary tabs are removed on close.
+Right-click a tab for its actions. **⌘W or the pin's × closes its live page**, keeps the saved pin, and resets its URL to the saved destination. Closing the active tab switches back to the most recently used open tab in the space (falling back to the next open tab, or an empty tab if none remain). Closed pins stay closed until selected; they are skipped when selecting another tab after a close. **Remove pinned tab** deletes the saved row. **Rename Pin…** sets a custom label that persists across page title changes and reloads (leave blank to restore the page title). **Save Current URL to Pin** changes its saved destination. Drag pinned tabs in the sidebar to reorder them or move them into/out of folders. Ordinary tabs are removed on close.
 
 Use **File → New Folder** or **right-click a tab → Move to Folder → New Folder**. Moving an ordinary tab into a folder pins it. Click a folder to expand/collapse; its context menu renames it or removes the folder while keeping its pins. Folders currently have one level. Click **⋯ beside the space name** for Rename Space, New Folder, New Space, and Delete Space. The space dropdown still switches spaces; the File menu and shortcuts remain available. **space name → ⋯ → Delete Space…** (also in **File → Delete Space…**) closes its tabs and removes it from the space picker after confirmation; at least one space must remain. Website data and installed extensions remain on disk, and `removed-spaces.json` retains a recovery copy of the removed space’s tabs and folders. This is not a website-data eraser.
 
-Choose **Mica → Make Mica Default Browser…** to request HTTP and HTTPS link handling through macOS. The system asks for consent; this never runs automatically. Links from other apps open in the active space. Only web URLs are accepted from external applications.
+Choose **Dora → Make Dora Default Browser…** to request HTTP and HTTPS link handling through macOS. The system asks for consent; this never runs automatically. Links from other apps open in the active space. Only web URLs are accepted from external applications.
 
 Website buttons such as **Open Claude** can open installed desktop apps. Click the
-button, then choose **Open App** in Mica’s confirmation, which names the current
+button, then choose **Open App** in Dora’s confirmation, which names the current
 tab’s website and destination app. Cancel keeps you on the page. Login callback parameters are
 passed unchanged to the app and are not shown in the confirmation. Missing apps
 and launch failures show an explanation. Handoffs require a user gesture and
@@ -60,9 +60,9 @@ which frame requested the link. Automatic navigation, subframe-only navigation,
 and browser-internal or local-file URLs cannot launch apps. Permission is requested
 for each handoff.
 
-Mica follows **System Settings → Appearance**, including live changes between Light, Dark, and Auto. The sidebar, controls, and viewport margins share one native background blur and tint; macOS Reduce Transparency provides the solid alternative. Start pages, suggestions, extension controls, and browser chrome use matching adaptive colors. Website appearance follows the site's own support for the system color scheme. With the sidebar hidden, the viewport has equal 8 pt left and right margins; this inset blends into the sidebar animation.
+Dora follows **System Settings → Appearance**, including live changes between Light, Dark, and Auto. The sidebar, controls, and viewport margins share one native background blur and tint; macOS Reduce Transparency provides the solid alternative. Start pages, suggestions, extension controls, and browser chrome use matching adaptive colors. Website appearance follows the site's own support for the system color scheme. With the sidebar hidden, the viewport has equal 8 pt left and right margins; this inset blends into the sidebar animation.
 
-Choose **DevTools ⋮ → Dock side** or **Developer → DevTools Position → Bottom / Right / Left / Window**. The frontend fills its panel without an extra Mica header. Both controls update the same saved placement, including docking back from a separate window. Docked DevTools stays attached to its tab and closes when that tab is unloaded or closed. The page and tools share one softly shadowed outer outline, with square corners at their seam.
+Choose **DevTools ⋮ → Dock side** or **Developer → DevTools Position → Bottom / Right / Left / Window**. The frontend fills its panel without an extra Dora header. Both controls update the same saved placement, including docking back from a separate window. Docked DevTools stays attached to its tab and closes when that tab is unloaded or closed. The page and tools share one softly shadowed outer outline, with square corners at their seam.
 
 Every placement uses Chromium’s bundled DevTools frontend and CEF’s native protocol transport. It opens no remote-debugging port. Each frontend has a separate debugging session; closing it detaches that session and resumes paused execution. Changing between a dock and a separate window recreates that frontend and its session; it can resume a paused page. Standard console evaluation, DOM/CSS inspection, debugging, and network tools use the inspected page’s protocol connection. Chrome host integrations such as local workspace folders and DevTools extensions are not implemented in this host, including Window mode.
 
@@ -92,15 +92,15 @@ History keeps up to 2,000 unique HTTP(S) URLs per space. Failed loads and intern
 
 ## Extensions and 1Password
 
-Click the puzzle icon or use **Extensions → Manage Extensions**. **Get 1Password** opens the official Chrome Web Store. Chromium handles installation prompts, permissions, updates, and real extension popups. Mica’s puzzle menu shows enabled extension actions in a four-column icon grid, including extensions without a keyboard shortcut. Click an icon to open it, its small pin to add/remove it in the sidebar footer, **Manage** for installed extensions, or **Add** for the store. Pins belong to the current space and persist across restarts. At narrow widths excess pinned icons remain accessible in the grid. Right-click a toolbar icon to unpin it; Escape or clicking outside dismisses the grid. Selecting an extension invokes Chromium's real action in the active tab, preserving its popup and `activeTab` permission. Opening an action from New Tab first opens the extension manager as its browser surface. No vendor extension code is redistributed with Mica.
+Click the puzzle icon or use **Extensions → Manage Extensions**. **Get 1Password** opens the official Chrome Web Store. Chromium handles installation prompts, permissions, updates, and real extension popups. Dora’s puzzle menu shows enabled extension actions in a four-column icon grid, including extensions without a keyboard shortcut. Click an icon to open it, its small pin to add/remove it in the sidebar footer, **Manage** for installed extensions, or **Add** for the store. Pins belong to the current space and persist across restarts. At narrow widths excess pinned icons remain accessible in the grid. Right-click a toolbar icon to unpin it; Escape or clicking outside dismisses the grid. Selecting an extension invokes Chromium's real action in the active tab, preserving its popup and `activeTab` permission. Opening an action from New Tab first opens the extension manager as its browser surface. No vendor extension code is redistributed with Dora.
 
-You can also type **`mica://extensions/`** directly. This is a public alias for Chromium's built-in manager, embedded in Mica’s page viewport. Its installed list belongs to the active space; `mica://extensions/shortcuts` opens shortcut settings. Extension packages (`.crx` or `application/x-chrome-extension`) go to Chromium's installation/download handler instead of Mica's generic Save As panel. Normal downloads retain the native save dialog; extension source, signature, and permission checks remain Chromium's responsibility.
+You can also type **`dora://extensions/`** directly. This is a public alias for Chromium's built-in manager, embedded in Dora’s page viewport. Its installed list belongs to the active space; `dora://extensions/shortcuts` opens shortcut settings. Extension packages (`.crx` or `application/x-chrome-extension`) go to Chromium's installation/download handler instead of Dora's generic Save As panel. Normal downloads retain the native save dialog; extension source, signature, and permission checks remain Chromium's responsibility.
 
-The Chromium toolbar exists internally for extension actions but stays hidden; Mica supplies its own navigation controls and sidebar. Extension-created native windows are hidden and their destination is reopened in a page-only Mica tab within the same space. That creates a new Chromium tab ID, so extensions that depend on the original tab ID or opener of those windows are not fully compatible. Normal webpage popups use CEF Views directly and preserve their opener. Programmatic `chrome.action.openPopup()` is limited by CEF's popup-style host; Mica's icon menu and registered action shortcuts use Chromium's real popup path.
+The Chromium toolbar exists internally for extension actions but stays hidden; Dora supplies its own navigation controls and sidebar. Extension-created native windows are hidden and their destination is reopened in a page-only Dora tab within the same space. That creates a new Chromium tab ID, so extensions that depend on the original tab ID or opener of those windows are not fully compatible. Normal webpage popups use CEF Views directly and preserve their opener. Programmatic `chrome.action.openPopup()` is limited by CEF's popup-style host; Dora's icon menu and registered action shortcuts use Chromium's real popup path.
 
-To connect the 1Password desktop app, install the Developer ID signed Mica app in Applications, install the official extension, and add Mica under **1Password → Settings → Browser** as described in [1Password's trusted-browser instructions](https://support.1password.com/additional-browsers/). Sign in locally; no account secrets are part of the browser build or its tests.
+To connect the 1Password desktop app, install the Developer ID signed Dora app in Applications, install the official extension, and add Dora under **1Password → Settings → Browser** as described in [1Password's trusted-browser instructions](https://support.1password.com/additional-browsers/). Sign in locally; no account secrets are part of the browser build or its tests.
 
-On startup Mica discovers the installed 1Password app, verifies its browser helper's Apple signature and 1Password team identity, and registers that helper in Mica's own profile. Only the official stable extension is allowed to use this connector. Restart Mica if you install the desktop app afterward. Automated browser tests skip this connector and never connect to your desktop vault.
+On startup Dora discovers the installed 1Password app, verifies its browser helper's Apple signature and 1Password team identity, and registers that helper in Dora's own profile. Only the official stable extension is allowed to use this connector. Restart Dora if you install the desktop app afterward. Automated browser tests skip this connector and never connect to your desktop vault.
 
 The isolated compatibility probe checks the official extension's enabled state, its rendered card in the installed overview, the manager's enable/disable controls using a separate minimal test extension, real content-script execution on localhost, its signed-out welcome page, an unpinned extension action without a shortcut, popup access to the active tab, pin/unpin controls, toolbar action access, pin persistence after restart, and the absence of Chrome's toolbar/tab strip in every page. These checks do not validate authenticated vault autofill, passkeys, or desktop pairing. The signed-out 1Password extension deliberately disables its vault popup until setup.
 
@@ -124,7 +124,7 @@ extension with no supported settings can still be installed.
 
 **Continue to install** opens the selected Chrome Web Store listings. Complete
 each normal installation prompt and finish extension setup. Then choose
-**Extensions → Import Progress… → Apply settings**. Mica applies supported
+**Extensions → Import Progress… → Apply settings**. Dora applies supported
 preferences in the chosen space and closes its temporary import tab. Applying
 is explicit because an extension’s setup can overwrite preferences.
 Existing defaults outside the imported keys are retained. This is a one-time
@@ -141,8 +141,8 @@ cannot be read, the affected row reports this; cancel and retry after quitting
 Chrome to include those settings.
 
 Chrome’s files are read without modification. LevelDB opens a bounded snapshot
-in memory; only allowlisted preference values are saved in Mica’s import queue.
-No raw Chrome database or account storage is copied into Mica. The allowlist is
+in memory; only allowlisted preference values are saved in Dora’s import queue.
+No raw Chrome database or account storage is copied into Dora. The allowlist is
 in `src/ExtensionImport.mm`; extending support requires reviewing the preference
 names, value types, and account-data boundary.
 
@@ -172,7 +172,7 @@ python3 scripts/bootstrap.py
 ./scripts/build.sh
 ```
 
-The release build, model tests, and local app signing run together. Output: `dist/Mica.app`.
+The release build, model tests, and local app signing run together. Output: `dist/Dora.app`.
 On a fresh checkout, packaging uses an ad-hoc signature and needs no Apple
 Developer account. Developer ID signing is used only when you configure an
 identity. Download an official release above for normal installation and sharing.
@@ -210,9 +210,9 @@ It records each checked behavior in `artifacts/extension-result.json` and fails 
 
 ## Data and boundaries
 
-New installations store data in `~/Library/Application Support/Mica/`. If an earlier Searchlight profile exists, the first launch offers **Start Fresh** (the default) or **Keep My Data**, before initializing Chromium. Starting fresh leaves Searchlight's data and Keychain item untouched. Keeping existing data reuses that profile and its original Keychain identity; macOS may require permission for the new signed app to use the old encryption key. The choice is saved in `Mica/profile-choice.json`. Do not run both browsers against a shared profile at once. `MICA_PROFILE` selects an absolute alternate path; `SEARCHLIGHT_PROFILE` remains supported for existing development setups.
+To preserve existing profiles, sessions, Keychain items, and Sparkle updates across the rename from Mica, Dora keeps the bundle identifier `nl.martnr.mica`, stores data in `~/Library/Application Support/Mica/`, and uses **Mica Safe Storage** for its Keychain item. If an earlier Searchlight profile exists, the first launch offers **Start Fresh** (the default) or **Keep My Data**, before initializing Chromium. Starting fresh leaves Searchlight's data and Keychain item untouched. Keeping existing data reuses that profile and its original Keychain identity; macOS may require permission for the new signed app to use the old encryption key. The choice is saved in `Mica/profile-choice.json`. Do not run both browsers against a shared profile at once. `MICA_PROFILE` selects an absolute alternate path; `SEARCHLIGHT_PROFILE` remains supported for existing development setups.
 
-`session.json` holds tabs/spaces; `Space-<uuid>/` contains each Chromium profile. `History/<uuid>.json` and `Favicons/<uuid>/` hold local suggestions and cached icons. `extension-imports.json` holds explicitly selected extension IDs, destination spaces, and filtered preference values while an import is pending. No accounts or other browser data are imported. HTTP/HTTPS and `about:blank` are allowed for ordinary navigation. Explicit extension routes are validated separately. `mica://extensions/` opens the embedded extension manager; the old `searchlight://extensions` route remains compatible. Webpages have no native JavaScript bridge. The bundled DevTools frontend alone receives a scoped protocol bridge.
+`session.json` holds tabs/spaces; `Space-<uuid>/` contains each Chromium profile. `History/<uuid>.json` and `Favicons/<uuid>/` hold local suggestions and cached icons. `extension-imports.json` holds explicitly selected extension IDs, destination spaces, and filtered preference values while an import is pending. No accounts or other browser data are imported. HTTP/HTTPS and `about:blank` are allowed for ordinary navigation. Explicit extension routes are validated separately. `dora://extensions/` opens the embedded extension manager; the older `mica://extensions` and `searchlight://extensions` routes remain compatible. Webpages have no native JavaScript bridge. The bundled DevTools frontend alone receives a scoped protocol bridge.
 
 Chromium's subprocess sandbox and TLS validation remain enabled. New profiles use **Mica Safe Storage**; existing profiles retain **Searchlight Safe Storage** so encrypted data stays readable. Ad-hoc rebuilds change code identity and can trigger repeated Keychain authorization. Developer ID signed builds with a stable bundle identifier and team preserve signing identity across updates. The first transition to Mica may still ask for access once. Tests use a disposable profile and mock Keychain, never the user's normal profile.
 
@@ -277,9 +277,9 @@ under the project's MIT license; preserve notices on third-party material.
 
 ## License
 
-Mica's original source code is licensed under the [MIT license](LICENSE),
+Dora's original source code is licensed under the [MIT license](LICENSE),
 copyright 2026 Martin Risseeuw. Builds include it as
-`Mica.app/Contents/Resources/LICENSE-Mica.txt`. Third-party components retain their own licenses;
+`Dora.app/Contents/Resources/LICENSE-Dora.txt`. Third-party components retain their own licenses;
 see [Third-party notices](THIRD_PARTY_NOTICES.md), [CEF's license](LICENSE-CEF.txt),
 and [Search's license](resources/LICENSE-Search.txt).
 

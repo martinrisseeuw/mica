@@ -70,7 +70,7 @@
     if (!editor || editor.hasMarkedText) { [self hideSuggestions]; return; }
     _suggestionField=field; _typedQuery=field.stringValue; _suggestionIndex=0;
     NSMutableArray *tabs=[NSMutableArray array];
-    for (SLTab *tab in _activeSpace.tabs) if (!tab.closing) [tabs addObject:@{@"id":tab.uid,@"url":tab.url,@"title":tab.title}];
+    for (SLTab *tab in _activeSpace.tabs) if (!tab.closing) [tabs addObject:@{@"id":tab.uid,@"url":tab.url,@"title":[self displayTitleForTab:tab]}];
     NSMutableArray *matches=[[_activeSpace.history suggestions:_typedQuery tabs:tabs] mutableCopy];
     if (_typedQuery.length) {
         NSString *resolved=SLResolveAddress(_typedQuery);

@@ -17,13 +17,13 @@ NSURL *SLExternalAppURL(NSString *input) {
     // Never send browser-internal, script, or local-resource URLs to Launch Services.
     if ([@[@"http",@"https",@"about",@"javascript",@"data",@"file",@"filesystem",@"blob",
           @"chrome",@"chrome-extension",@"chrome-native",@"chrome-search",@"chrome-untrusted",
-          @"devtools",@"view-source",@"mica",@"searchlight"] containsObject:scheme]) return nil;
+          @"devtools",@"view-source",@"dora",@"mica",@"searchlight"] containsObject:scheme]) return nil;
     return parts.URL;
 }
 NSString *SLNewID(void) { return NSUUID.UUID.UUIDString.lowercaseString; }
 BOOL SLIsExtensionsPage(NSString *url) {
     NSURLComponents *parts=[NSURLComponents componentsWithString:url];
-    return !parts.user && !parts.password && !parts.port && [parts.host.lowercaseString isEqual:@"extensions"] && [@[@"mica",@"searchlight"] containsObject:parts.scheme.lowercaseString ?: @""];
+    return !parts.user && !parts.password && !parts.port && [parts.host.lowercaseString isEqual:@"extensions"] && [@[@"dora",@"mica",@"searchlight"] containsObject:parts.scheme.lowercaseString ?: @""];
 }
 NSString *SLBrowserURL(NSString *url) {
     if (!SLIsExtensionsPage(url)) return url;
@@ -35,7 +35,7 @@ NSString *SLPublicURL(NSString *url) {
     NSURLComponents *parts=[NSURLComponents componentsWithString:url];
     BOOL manager=[parts.scheme.lowercaseString isEqual:@"chrome"] && [parts.host.lowercaseString isEqual:@"extensions"] && !parts.user && !parts.password && !parts.port;
     if (!manager && !SLIsExtensionsPage(url)) return url;
-    parts.scheme=@"mica"; parts.host=@"extensions"; if (!parts.path.length) parts.path=@"/";
+    parts.scheme=@"dora"; parts.host=@"extensions"; if (!parts.path.length) parts.path=@"/";
     return parts.string;
 }
 BOOL SLExtensionDownload(NSString *mimeType, NSString *filename) {
@@ -57,7 +57,7 @@ NSString *SLResolveAddress(NSString *input) {
     if (![input isKindOfClass:NSString.class]) return nil;
     NSString *value = [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (SLIsExtensionsPage(SLPublicURL(value))) return SLPublicURL(value);
-    if (!value.length || [value isEqual:@"mica://newtab"] || [value isEqual:@"searchlight://newtab"]) return @"";
+    if (!value.length || [value isEqual:@"dora://newtab"] || [value isEqual:@"mica://newtab"] || [value isEqual:@"searchlight://newtab"]) return @"";
     if ([value isEqual:@"about:blank"]) return value;
     NSRegularExpression *local = [NSRegularExpression regularExpressionWithPattern:@"^(localhost|[a-zA-Z0-9_-]+|\\[[0-9a-fA-F:]+\\]):[0-9]+(?:[/?#].*)?$" options:0 error:nil];
     BOOL hostPort = [local firstMatchInString:value options:0 range:NSMakeRange(0, value.length)] != nil;
@@ -96,6 +96,68 @@ double SLDevToolsSplit(double preferred, double available, BOOL sideDock, double
     if (maxOut) *maxOut=maximum;
     double target=std::isfinite(preferred)?preferred:(sideDock?420:340);
     return MIN(space,round(MAX(minimum,MIN(maximum,target))));
+}
+NSString *SLSanitizePinName(id value) {
+    if (![value isKindOfClass:NSString.class]) return nil;
+    NSString *joined=[[(NSString *)value componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+    NSString *trimmed=[joined stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!trimmed.length) return nil;
+    if (trimmed.length>100) trimmed=[[trimmed substringToIndex:[trimmed rangeOfComposedCharacterSequenceAtIndex:100].location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return trimmed.length?trimmed:nil;
+}
+NSArray<NSString *> *SLReorderPinnedTabIDs(NSArray<NSDictionary *> *tabs, NSString *tabID, NSString *targetFolderID, NSInteger targetIndex) {
+    if (!tabID.length) return nil;
+    NSDictionary *moving=nil;
+    for (NSDictionary *entry in tabs) if ([entry[@"id"] isEqual:tabID]) { moving=entry; break; }
+    if (!moving || ![moving[@"pinned"] boolValue]) return nil;
+    NSString *sourceFolder=[moving[@"folderID"] isKindOfClass:NSString.class]?moving[@"folderID"]:@"";
+    NSString *destFolder=targetFolderID ?: @"";
+    BOOL sameFolder=[sourceFolder isEqual:destFolder];
+    NSMutableArray<NSDictionary *> *group=[NSMutableArray array];
+    for (NSDictionary *entry in tabs) {
+        NSString *folder=[entry[@"folderID"] isKindOfClass:NSString.class]?entry[@"folderID"]:@"";
+        if ([entry[@"pinned"] boolValue] && [folder isEqual:destFolder]) [group addObject:entry];
+    }
+    NSInteger insertAt=MAX(0,MIN((NSInteger)group.count,targetIndex));
+    if (sameFolder) {
+        NSUInteger sourceIndex=[group indexOfObjectIdenticalTo:moving];
+        if (sourceIndex==NSNotFound) return nil;
+        if ((NSInteger)sourceIndex<insertAt) insertAt--;
+        if (insertAt==(NSInteger)sourceIndex) return nil;
+    }
+    NSMutableArray<NSString *> *remaining=[NSMutableArray array];
+    for (NSDictionary *entry in group) if (entry!=moving) [remaining addObject:entry[@"id"]];
+    NSMutableArray<NSString *> *ids=[NSMutableArray arrayWithCapacity:tabs.count];
+    for (NSDictionary *entry in tabs) if (entry!=moving) [ids addObject:entry[@"id"]];
+    NSInteger clamped=MAX(0,MIN((NSInteger)remaining.count,insertAt));
+    if (clamped<(NSInteger)remaining.count) {
+        NSUInteger anchor=[ids indexOfObject:remaining[(NSUInteger)clamped]];
+        [ids insertObject:tabID atIndex:anchor==NSNotFound?ids.count:anchor];
+    } else if (remaining.count) {
+        NSUInteger anchor=[ids indexOfObject:remaining.lastObject];
+        [ids insertObject:tabID atIndex:anchor==NSNotFound?ids.count:anchor+1];
+    } else if (!destFolder.length) {
+        [ids insertObject:tabID atIndex:0];
+    } else {
+        NSUInteger insertPos=0;
+        for (NSDictionary *entry in tabs) {
+            if (entry==moving) continue;
+            if ([entry[@"pinned"] boolValue]) {
+                NSUInteger pos=[ids indexOfObject:entry[@"id"]];
+                if (pos!=NSNotFound) insertPos=pos+1;
+            }
+        }
+        [ids insertObject:tabID atIndex:insertPos];
+    }
+    return ids;
+}
+NSString *SLNextTabAfterClose(NSArray<NSString *> *recentIDs, NSArray<NSString *> *eligibleIDs, NSString *closingID) {
+    NSSet<NSString *> *eligible=[NSSet setWithArray:eligibleIDs ?: @[]];
+    for (NSString *uid in [recentIDs reverseObjectEnumerator]) {
+        if (![uid isEqual:closingID] && [eligible containsObject:uid]) return uid;
+    }
+    for (NSString *uid in eligibleIDs) if (![uid isEqual:closingID]) return uid;
+    return nil;
 }
 NSDictionary *SLDefaultSession(void) {
     NSString *space = SLNewID(), *tab = SLNewID();
@@ -148,6 +210,8 @@ NSDictionary *SLReadSession(NSString *path) {
                 if (![pinURL isKindOfClass:NSString.class] || !pinURL.length || pinURL.length>32768 || !(SLAllowedNavigation(pinURL) || SLTrustedExtensionURL(pinURL) || SLIsExtensionsPage(pinURL))) pinURL=url;
                 NSString *pinTitle=[tab[@"pinTitle"] isKindOfClass:NSString.class]?tab[@"pinTitle"]:title;
                 clean[@"pinURL"]=SLPublicURL(pinURL); clean[@"pinTitle"]=[pinTitle substringToIndex:MIN(pinTitle.length,500UL)];
+                NSString *pinName=SLSanitizePinName(tab[@"pinName"]);
+                if (pinName.length) clean[@"pinName"]=pinName;
                 if ([tab[@"folderID"] isKindOfClass:NSString.class] && [folderIDs containsObject:tab[@"folderID"]]) clean[@"folderID"]=tab[@"folderID"];
             }
             [tabs addObject:clean];

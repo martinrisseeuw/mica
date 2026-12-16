@@ -17,7 +17,7 @@
     if ((self=[super initWithFrame:frame])) {
         self.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         self.clipsToBounds=YES;
-        _wordmark=[NSTextField labelWithString:@"Mica"];
+        _wordmark=[NSTextField labelWithString:@"Dora"];
         _wordmark.font=[NSFont systemFontOfSize:28 weight:NSFontWeightSemibold];
         _wordmark.textColor=SLThemeColor(SLAccent); [self addSubview:_wordmark];
         _address=[NSTextField new]; _address.bordered=NO; _address.drawsBackground=NO;

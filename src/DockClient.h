@@ -20,6 +20,7 @@ public:
         NSView *view=(__bridge NSView *)browser->GetHost()->GetWindowHandle();
         view.frame=tab_.toolsContainer.bounds;
         view.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        if (!tab_.windowTools) { view.wantsLayer=YES; view.layer.masksToBounds=YES; view.layer.cornerRadius=0; }
         if (tab_.toolsClosing || tab_.closing || owner_.quitting) browser->GetHost()->CloseBrowser(true);
         [owner_ layout];
     }

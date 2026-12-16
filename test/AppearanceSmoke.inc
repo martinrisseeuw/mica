@@ -65,7 +65,7 @@
     [self captureView:_root.superview filename:dark?@"native-window-dark.png":@"native-window-light.png"];
     [self captureView:_smokeAppearanceGrid filename:dark?@"extensions-appearance-dark.png":@"extensions-appearance-light.png"];
     CGFloat reveal=_sidebarReveal; _sidebarReveal=0; [self layout];
-    if (NSMinX(_pageHost.frame)!=8 || NSWidth(_root.bounds)-NSMaxX(_pageHost.frame)!=8) { [self smokeFinish:@"Hidden sidebar has asymmetric viewport margins"]; return; }
+    if (NSMinX(_viewportContainer.frame)!=8 || NSWidth(_root.bounds)-NSMaxX(_viewportContainer.frame)!=8) { [self smokeFinish:@"Hidden sidebar has asymmetric viewport margins"]; return; }
     if (![self smokeWindowChromeAligned]) { [self smokeFinish:@"Collapsed toolbar overlaps native window buttons"]; return; }
     [self captureView:_root filename:dark?@"native-sidebar-hidden-dark.png":@"native-sidebar-hidden-light.png"];
     [self captureView:_root.superview filename:dark?@"native-window-hidden-dark.png":@"native-window-hidden-light.png"];

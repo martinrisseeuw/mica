@@ -11,7 +11,7 @@
 }
 - (BOOL)smokeResizableSidebar {
     [self smokeDragSidebarTo:320];
-    if (_sidebarWidth!=320 || NSWidth(_sidebar.frame)!=320 || NSMinX(_pageHost.frame)!=320 || NSWidth(_tabList.frame)!=296 || ![self smokeWindowChromeAligned]) {
+    if (_sidebarWidth!=320 || NSWidth(_sidebar.frame)!=320 || NSMinX(_viewportContainer.frame)!=320 || NSWidth(_tabList.frame)!=296 || ![self smokeWindowChromeAligned]) {
         [self smokeFinish:@"Dragging the sidebar did not resize the sidebar, rows and page together"]; return NO;
     }
     for (NSView *row in _tabList.subviews) if ([row isKindOfClass:SLTabButton.class]) {

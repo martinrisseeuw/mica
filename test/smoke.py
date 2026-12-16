@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='searchlight-smoke-') as directory:
         if phase == 'restore':
             env['SEARCHLIGHT_SMOKE_RESTORE'] = '1'
         with (artifact / f'{suite}-{phase}.log').open('w') as log:
-            app = subprocess.Popen([str(ROOT / 'dist/Mica.app/Contents/MacOS/Mica')], env=env, stdout=log, stderr=log)
+            app = subprocess.Popen([str(ROOT / 'dist/Dora.app/Contents/MacOS/Dora')], env=env, stdout=log, stderr=log)
             try:
                 code = app.wait(timeout=75)
             except subprocess.TimeoutExpired:

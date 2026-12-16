@@ -55,6 +55,8 @@ public:
         // A page surface is not an independent macOS window. Remove system
         // window rounding; Mica clips only the viewport's exposed corners.
         native.styleMask=NSWindowStyleMaskBorderless;
+        native.titleVisibility=NSWindowTitleHidden;
+        native.titlebarAppearsTransparent=YES;
         native.opaque=NO; native.backgroundColor=NSColor.clearColor;
         native.hasShadow=NO; native.movable=NO; native.appearance=nil;
         native.collectionBehavior=NSWindowCollectionBehaviorFullScreenAuxiliary;
@@ -130,6 +132,8 @@ public:
         if (visible && !window_->IsVisible()) window_->Show();
         else if (!visible && window_->IsVisible()) window_->Hide();
         if (visible && native.parentWindow!=owner_.window) [owner_.window addChildWindow:native ordered:NSWindowAbove];
+        // Re-apply after Chromium layout/show so partial corner masks stay aligned with the outer viewport.
+        SLClipViewport(native.contentView,corners);
     }
     void Focus() { if (window_ && view_) { window_->Activate(); [NativeWindow() makeKeyAndOrderFront:nil]; view_->RequestFocus(); } }
     bool HasWindow() const { return window_!=nullptr; }

@@ -10,9 +10,9 @@
         if (error) {
             if (error.code==NSUserCancelledError || error.code==-128) return;
             NSAlert *alert=[NSAlert new]; alert.messageText=@"Couldn’t set the default browser";
-            alert.informativeText=@"You can also choose Mica in System Settings → Desktop & Dock → Default web browser.";
+            alert.informativeText=@"You can also choose Dora in System Settings → Desktop & Dock → Default web browser.";
             [alert addButtonWithTitle:@"OK"]; [alert beginSheetModalForWindow:controller.window completionHandler:nil];
-        } else if (SLIsDefaultBrowser()) controller.status.stringValue=@"Mica is your default browser.";
+        } else if (SLIsDefaultBrowser()) controller.status.stringValue=@"Dora is your default browser.";
     });
 }
 - (void)openExternalURLArguments:(NSArray<NSString *> *)arguments {

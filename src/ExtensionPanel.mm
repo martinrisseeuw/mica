@@ -4,14 +4,18 @@
 
 void SLClipViewport(NSView *view, NSUInteger corners) {
     view.wantsLayer=YES; view.clipsToBounds=YES;
-    BOOL flipped=view.isFlipped;
+    CALayer *layer=view.layer;
+    BOOL flipped=layer?layer.contentsAreFlipped:view.isFlipped;
     CACornerMask mask=0;
     if (corners&1) mask|=flipped?kCALayerMinXMinYCorner:kCALayerMinXMaxYCorner;
     if (corners&2) mask|=flipped?kCALayerMaxXMinYCorner:kCALayerMaxXMaxYCorner;
     if (corners&4) mask|=flipped?kCALayerMinXMaxYCorner:kCALayerMinXMinYCorner;
     if (corners&8) mask|=flipped?kCALayerMaxXMaxYCorner:kCALayerMaxXMinYCorner;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    view.layer.masksToBounds=YES; view.layer.cornerRadius=8; view.layer.maskedCorners=mask;
+    layer.masksToBounds=YES;
+    layer.cornerCurve=kCACornerCurveCircular;
+    layer.cornerRadius=corners?8:0;
+    layer.maskedCorners=mask;
     [CATransaction commit];
 }
 

@@ -144,7 +144,7 @@
     for (NSDictionary *item in [self extensionActions]) if ([item[@"id"] isEqual:identifier]) selected=item;
     if (!selected) return;
     if (!_activeTab->browser || !_activeTab->chrome) {
-        [self navigate:@"mica://extensions/"]; _activeTab.pendingExtensionID=identifier; return;
+        [self navigate:@"dora://extensions/"]; _activeTab.pendingExtensionID=identifier; return;
     }
     if (!_activeTab->chrome || !_activeTab->chrome->TriggerExtensionAction(_activeSpace->context,identifier,selected[@"labels"])) {
         _status.stringValue=@"Couldn’t open this extension. Try reloading the page.";
@@ -153,8 +153,8 @@
 - (void)showExtensions:(id)sender {
     [self hideExtensionMenu];
     for (SLTab *tab in _activeSpace.tabs) if (SLIsExtensionsPage(tab.url)) { [self selectTab:tab]; return; }
-    if (!_activeTab.url.length && !_activeTab->browser) [self navigate:@"mica://extensions/"];
-    else [self addTabURL:@"mica://extensions/"];
+    if (!_activeTab.url.length && !_activeTab->browser) [self navigate:@"dora://extensions/"];
+    else [self addTabURL:@"dora://extensions/"];
 }
 - (void)openChromeURL:(NSString *)url {
     if (_quitting) return;

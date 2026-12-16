@@ -44,7 +44,7 @@
     [[self navigationMenu] popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(_navigationOverflow.frame),NSMaxY(_navigationOverflow.frame)+4) inView:_toolbar];
 }
 - (void)sidebarDidScroll:(NSNotification *)notification { [self positionAddressEditor]; [self positionSuggestions]; }
-- (void)applicationDeactivated:(NSNotification *)notification { [self endToolsResize]; [self hideAddressEditor]; [self hideExtensionMenu]; }
+- (void)applicationDeactivated:(NSNotification *)notification { [self endToolsResize]; [self clearPinDropFeedback]; [self hideAddressEditor]; [self hideExtensionMenu]; }
 - (void)positionAddressEditor {
     if (!_addressPanel.visible) return;
     NSRect window=[_window convertRectToScreen:[_root convertRect:_root.bounds toView:nil]];

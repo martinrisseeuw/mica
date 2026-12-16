@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a real signed Sparkle replacement and Mica shutdown in an isolated copy."""
+"""Exercise a real signed Sparkle replacement and Dora shutdown in an isolated copy."""
 import functools
 import http.server
 import json
@@ -44,11 +44,11 @@ def main():
     checks = []
     ARTIFACTS.mkdir(exist_ok=True)
     (ARTIFACTS/'update-result.json').write_text(json.dumps({'passed': False, 'checks': []})+'\n')
-    source_info = plistlib.loads((ROOT/'dist/Mica.app/Contents/Info.plist').read_bytes())
+    source_info = plistlib.loads((ROOT/'dist/Dora.app/Contents/Info.plist').read_bytes())
     target_build = source_info['CFBundleVersion']
     previous_build = str(int(target_build)-1)
-    host_source = ROOT/'dist/Mica.app'
-    previous_release = ROOT/'dist/Mica-notarized.app'
+    host_source = ROOT/'dist/Dora.app'
+    previous_release = ROOT/'dist/Dora-notarized.app'
     previous_info = previous_release/'Contents/Info.plist'
     if previous_info.is_file() and plistlib.loads(previous_info.read_bytes())['CFBundleVersion'] == previous_build:
         host_source = previous_release
@@ -63,10 +63,10 @@ def main():
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Handler, directory=str(web)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f'http://127.0.0.1:{server.server_port}'
-        host = root / 'Mica.app'
+        host = root / 'Dora.app'
         payload = root / 'payload'; payload.mkdir()
-        target = payload / 'Mica.app'
-        for app, build, source in [(host, previous_build, host_source), (target, target_build, ROOT/'dist/Mica.app')]:
+        target = payload / 'Dora.app'
+        for app, build, source in [(host, previous_build, host_source), (target, target_build, ROOT/'dist/Dora.app')]:
             run('cp', '-cR', source, app)
             info_path = app / 'Contents/Info.plist'
             info = plistlib.loads(info_path.read_bytes())
@@ -115,7 +115,7 @@ def main():
         for phase in ['install', 'verify']:
             env['SEARCHLIGHT_UPDATE_PROBE'] = phase
             with (ARTIFACTS / f'update-{phase}.log').open('w') as log:
-                app = subprocess.Popen([str(host/'Contents/MacOS/Mica')], env=env, stdout=log, stderr=log)
+                app = subprocess.Popen([str(host/'Contents/MacOS/Dora')], env=env, stdout=log, stderr=log)
                 try:
                     code = app.wait(timeout=120)
                 except subprocess.TimeoutExpired:
@@ -137,14 +137,14 @@ def main():
                     time.sleep(0.25)
                 else: raise AssertionError('Sparkle did not replace the app after clean shutdown')
                 run('codesign', '--verify', '--deep', '--strict', host)
-                checks.append('Sparkle downloads, validates and replaces a real Mica bundle after graceful CEF shutdown')
+                checks.append('Sparkle downloads, validates and replaces a real Dora bundle after graceful CEF shutdown')
             else:
                 assert result['stage'] == 'relaunched' and result['version'] == target_build, result
                 saved = json.loads((profile/'session.json').read_text())
                 assert saved['activeSpace'] == space and saved['spaces'][0]['tabs'][0]['id'] == tab
                 assert saved['spaces'][0]['tabs'][0]['pinURL'] == url+'/' and saved['devToolsPosition'] == 'right'
                 assert saved['sidebarVisible'] is False
-                checks.append('Updated Mica launches and preserves its space, pin, sidebar and DevTools settings')
+                checks.append('Updated Dora launches and preserves its space, pin, sidebar and DevTools settings')
         server.shutdown()
     # Only remove this test run's uniquely named preference and cache data.
     subprocess.run(['defaults', 'delete', identifier], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -11,11 +11,11 @@ int main(int argc, char **argv) { @autoreleasepool {
         assert(!SLAllowedNavigation(link));
         assert(SLExternalWebURL(link)==nil);
     }
-    for (NSString *link in @[@"",@"not a url",@"https://example.com/",@"http://localhost/",@"about:blank",@"file:///tmp/a",@"FILE:///tmp/a",@"javascript:alert(1)",@"data:text/html,a",@"blob:https://example.com/a",@"filesystem:https://example.com/a",@"chrome://settings",@"chrome-untrusted://a",@"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a",@"devtools://a",@"view-source:https://example.com",@"mica://extensions/",@"searchlight://extensions/",@"claude://user:password@open/",@"claude://open/\n",@" claude://open",@"1invalid:open",[@"claude:" stringByPaddingToLength:32769 withString:@"x" startingAtIndex:0]]) assert(SLExternalAppURL(link)==nil);
+    for (NSString *link in @[@"",@"not a url",@"https://example.com/",@"http://localhost/",@"about:blank",@"file:///tmp/a",@"FILE:///tmp/a",@"javascript:alert(1)",@"data:text/html,a",@"blob:https://example.com/a",@"filesystem:https://example.com/a",@"chrome://settings",@"chrome-untrusted://a",@"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a",@"devtools://a",@"view-source:https://example.com",@"dora://extensions/",@"mica://extensions/",@"searchlight://extensions/",@"claude://user:password@open/",@"claude://open/\n",@" claude://open",@"1invalid:open",[@"claude:" stringByPaddingToLength:32769 withString:@"x" startingAtIndex:0]]) assert(SLExternalAppURL(link)==nil);
     assert(SLExternalAppURL(nil)==nil);
     assert([SLExternalWebURL(@"https://example.com/path?q=hello#section") isEqual:@"https://example.com/path?q=hello#section"]);
     assert([SLExternalWebURL(@"http://localhost:3000/") isEqual:@"http://localhost:3000/"]);
-    for (NSString *rejected in @[@"javascript:alert(1)",@"file:///etc/passwd",@"chrome://extensions/",@"mica://extensions/",@"https://",@"example.com",@"--remote-debugging-port=9222",@"https://example.com/\n"]) assert(SLExternalWebURL(rejected)==nil);
+    for (NSString *rejected in @[@"javascript:alert(1)",@"file:///etc/passwd",@"chrome://extensions/",@"dora://extensions/",@"mica://extensions/",@"https://",@"example.com",@"--remote-debugging-port=9222",@"https://example.com/\n"]) assert(SLExternalWebURL(rejected)==nil);
     NSString *support=[NSTemporaryDirectory() stringByAppendingPathComponent:SLNewID()];
     NSString *mica=[support stringByAppendingPathComponent:@"Mica"], *legacy=[support stringByAppendingPathComponent:@"Searchlight"];
     NSDictionary *profile=SLProfileConfiguration(support,@{});
@@ -47,11 +47,18 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(SLResolveAddress(@"data:text/html,test")==nil);
     assert(SLResolveAddress(@"https://")==nil);
     assert(SLTrustedExtensionURL(@"chrome://extensions/"));
-    assert([SLResolveAddress(@"mica://extensions") isEqual:@"mica://extensions/"]);
-    assert([SLResolveAddress(@" mica://extensions/ ") isEqual:@"mica://extensions/"]);
+    assert([SLResolveAddress(@"dora://extensions") isEqual:@"dora://extensions/"]);
+    assert([SLResolveAddress(@"mica://extensions") isEqual:@"dora://extensions/"]);
+    assert([SLResolveAddress(@" mica://extensions/ ") isEqual:@"dora://extensions/"]);
+    assert([SLBrowserURL(@"dora://extensions/shortcuts") isEqual:@"chrome://extensions/shortcuts"]);
     assert([SLBrowserURL(@"mica://extensions/shortcuts") isEqual:@"chrome://extensions/shortcuts"]);
-    assert([SLPublicURL(@"chrome://extensions/?id=abcd") isEqual:@"mica://extensions/?id=abcd"]);
-    assert([SLPublicURL(@"searchlight://extensions") isEqual:@"mica://extensions/"]);
+    assert([SLPublicURL(@"chrome://extensions/?id=abcd") isEqual:@"dora://extensions/?id=abcd"]);
+    assert([SLPublicURL(@"mica://extensions") isEqual:@"dora://extensions/"]);
+    assert([SLPublicURL(@"searchlight://extensions") isEqual:@"dora://extensions/"]);
+    assert([SLResolveAddress(@"dora://newtab") isEqual:@""]);
+    assert([SLResolveAddress(@"mica://newtab") isEqual:@""]);
+    assert([SLResolveAddress(@"searchlight://newtab") isEqual:@""]);
+    assert(!SLIsExtensionsPage(@"dora://extensions.evil/"));
     assert(!SLIsExtensionsPage(@"mica://extensions.evil/"));
     assert(!SLIsExtensionsPage(@"mica://user@extensions/"));
     assert(!SLIsExtensionsPage(@"mica://extensions:123/"));
@@ -118,20 +125,48 @@ int main(int argc, char **argv) { @autoreleasepool {
     NSDictionary *restoredSpace=SLReadSession(path)[@"spaces"][0];
     assert([restoredSpace[@"tabs"] count]==2);
     assert([restoredSpace[@"activeTab"] isEqual:firstBlank[@"id"]]);
-    assert([restoredSpace[@"tabs"][1][@"url"] isEqual:@"mica://extensions/"]);
+    assert([restoredSpace[@"tabs"][1][@"url"] isEqual:@"dora://extensions/"]);
     duplicateSpace[@"activeTab"]=manager[@"id"]; SLWriteSession(duplicates,path,nil);
     assert([SLReadSession(path)[@"spaces"][0][@"activeTab"] isEqual:manager[@"id"]]);
     NSString *folderID=SLNewID();
     duplicateSpace[@"folders"]=@[@{@"id":folderID,@"name":@"Development",@"collapsed":@YES},@{@"id":@"invalid",@"name":@"Broken"}];
-    manager[@"pinned"]=@YES; manager[@"folderID"]=folderID; manager[@"pinURL"]=@"https://example.com"; manager[@"pinTitle"]=@"Saved page";
+    manager[@"pinned"]=@YES; manager[@"folderID"]=folderID; manager[@"pinURL"]=@"https://example.com"; manager[@"pinTitle"]=@"Saved page"; manager[@"pinName"]=@"  My Pin\nLine  ";
     duplicates[@"devToolsPosition"]=@"left"; SLWriteSession(duplicates,path,nil);
     NSDictionary *folderState=SLReadSession(path); NSDictionary *savedPin=folderState[@"spaces"][0][@"tabs"][1];
     assert([folderState[@"devToolsPosition"] isEqual:@"left"]);
     assert([folderState[@"spaces"][0][@"folders"] count]==1);
     assert([savedPin[@"folderID"] isEqual:folderID] && [savedPin[@"pinURL"] isEqual:@"https://example.com"]);
-    manager[@"folderID"]=SLNewID(); manager[@"pinURL"]=@"file:///etc/passwd"; SLWriteSession(duplicates,path,nil);
+    assert([savedPin[@"pinName"] isEqual:@"My Pin Line"]);
+    manager[@"pinName"]=@"   "; manager[@"folderID"]=SLNewID(); manager[@"pinURL"]=@"file:///etc/passwd"; SLWriteSession(duplicates,path,nil);
     savedPin=SLReadSession(path)[@"spaces"][0][@"tabs"][1];
-    assert(!savedPin[@"folderID"] && [savedPin[@"pinURL"] isEqual:@"mica://extensions/"]);
+    assert(!savedPin[@"folderID"] && !savedPin[@"pinName"] && [savedPin[@"pinURL"] isEqual:@"dora://extensions/"]);
+    // Pin name sanitization, pinned tab reordering, and MRU tab-close helpers.
+    assert(SLSanitizePinName(nil)==nil && SLSanitizePinName(@123)==nil && SLSanitizePinName(@" \t\n ")==nil);
+    assert([SLSanitizePinName(@"  Docs\r\nPortal ") isEqual:@"Docs  Portal"]);
+    NSString *longName=[@"a" stringByPaddingToLength:120 withString:@"a" startingAtIndex:0];
+    assert([SLSanitizePinName(longName) length]==100);
+    NSArray *sampleTabs=@[
+        @{@"id":@"p1",@"pinned":@YES,@"folderID":@""},
+        @{@"id":@"p2",@"pinned":@YES,@"folderID":@""},
+        @{@"id":@"u1",@"pinned":@NO,@"folderID":@""},
+        @{@"id":@"f1",@"pinned":@YES,@"folderID":@"fold"},
+        @{@"id":@"f2",@"pinned":@YES,@"folderID":@"fold"}
+    ];
+    assert(SLReorderPinnedTabIDs(sampleTabs,@"u1",@"",0)==nil);
+    assert(SLReorderPinnedTabIDs(sampleTabs,@"missing",@"",0)==nil);
+    assert(SLReorderPinnedTabIDs(sampleTabs,@"p1",@"",0)==nil);
+    assert(SLReorderPinnedTabIDs(sampleTabs,@"p1",@"",1)==nil);
+    assert([SLReorderPinnedTabIDs(sampleTabs,@"p1",@"",2) isEqual:(@[@"p2",@"p1",@"u1",@"f1",@"f2"])]);
+    assert([SLReorderPinnedTabIDs(sampleTabs,@"p2",@"",0) isEqual:(@[@"p2",@"p1",@"u1",@"f1",@"f2"])]);
+    assert([SLReorderPinnedTabIDs(sampleTabs,@"f2",@"fold",0) isEqual:(@[@"p1",@"p2",@"u1",@"f2",@"f1"])]);
+    assert([SLReorderPinnedTabIDs(sampleTabs,@"p1",@"fold",1) isEqual:(@[@"p2",@"u1",@"f1",@"p1",@"f2"])]);
+    assert([SLReorderPinnedTabIDs(sampleTabs,@"f2",@"",2) isEqual:(@[@"p1",@"p2",@"f2",@"u1",@"f1"])]);
+    assert([SLReorderPinnedTabIDs(sampleTabs,@"p1",@"empty",0) isEqual:(@[@"p2",@"u1",@"f1",@"f2",@"p1"])]);
+    assert([SLReorderPinnedTabIDs(@[@{@"id":@"u1",@"pinned":@NO},@{@"id":@"f1",@"pinned":@YES,@"folderID":@"fold"}],@"f1",@"",0) isEqual:(@[@"f1",@"u1"])]);
+    assert([SLNextTabAfterClose(@[@"a",@"c",@"b"],@[@"a",@"b",@"c"],@"b") isEqual:@"c"]);
+    assert([SLNextTabAfterClose(@[@"a",@"c",@"b"],@[@"a",@"b"],@"b") isEqual:@"a"]);
+    assert([SLNextTabAfterClose(@[@"x",@"y"],@[@"a",@"b"],@"a") isEqual:@"b"]);
+    assert(SLNextTabAfterClose(@[@"a"],@[@"a"],@"a")==nil);
     [@"broken json" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
     assert([SLReadSession(path)[@"spaces"] count]==1);
     NSDictionary *malformed=@{@"spaces":@[@{@"id":@"../../escape",@"tabs":@[]}]};
