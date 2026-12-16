@@ -1,0 +1,1 @@
+Find in page (Command-F, Return/Shift-Return, and Command-G/Shift-Command-G) now scrolls the active match into view, including vertical and horizontal matches, nested scrollable containers, same-origin frames, pages using smooth-scroll CSS, and zoomed pages. Matches that are already visible stay in place without changing the page selection.
