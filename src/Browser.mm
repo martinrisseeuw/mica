@@ -23,6 +23,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_request_context.h"
 #include "include/cef_parser.h"
+#include "include/cef_version.h"
 #include <cmath>
 #include <map>
 #include <set>
@@ -74,6 +75,8 @@ class ChromeTabHost;
 @property NSString *toolsTestState;
 @property NSPoint inspectPoint;
 @property BOOL inspectPending;
+@property int lastFindScrollID;
+@property BOOL hasFindScrollID;
 @end
 @interface SLSpace : NSObject { @public CefRefPtr<CefRequestContext> context; CefRefPtr<CefRegistration> extensionSettingsWatch, extensionPinsWatch; }
 @property NSString *uid;
@@ -308,6 +311,7 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 - (void)hideAddressEditor;
 - (void)positionAddressEditor;
 - (void)setSidebarWidth:(CGFloat)width;
+- (void)scrollFindMatchForTab:(SLTab *)tab identifier:(int)identifier rect:(CefRect)rect;
 - (NSRect)viewportContentRect;
 - (BOOL)toolsDocked;
 - (void)setToolsSize:(CGFloat)size;
@@ -480,7 +484,7 @@ public:
     void OnLoadStart(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, TransitionType) override {
         SLTab *tab_=FindTab(source);
         if (!tab_ || tab_.rehosting) return;
-        if (frame->IsMain()) { tab_.error=nil; tab_.faviconURL=nil; tab_.navigationGeneration++; [owner_ refresh]; }
+        if (frame->IsMain()) { tab_.error=nil; tab_.faviconURL=nil; tab_.navigationGeneration++; tab_.hasFindScrollID=NO; [owner_ refresh]; }
     }
     void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int status) override {
         SLTab *tab_=FindTab(browser);
@@ -573,6 +577,7 @@ public:
         [owner_ closeTools:tab_];
         tab_->testRegistration=nullptr;
         tab_->browser=nullptr;
+        tab_.hasFindScrollID=NO;
         if (!tab_.closing) tab_.closing=YES;
         [owner_ tabReadyToClose:tab_];
         [owner_ tabClosed:tab_];
@@ -628,10 +633,13 @@ public:
         else if (item->IsInProgress()) owner_.status.stringValue=[NSString stringWithFormat:@"Downloading… %d%%", item->GetPercentComplete()];
         else if (item->IsCanceled() || item->IsInterrupted()) owner_.status.stringValue=@"Download stopped";
     }
-    void OnFindResult(CefRefPtr<CefBrowser> source, int, int count, const CefRect &, int active, bool) override {
+    void OnFindResult(CefRefPtr<CefBrowser> source, int identifier, int count, const CefRect &selectionRect, int active, bool finalUpdate) override {
         SLTab *tab_=FindTab(source);
         if (!tab_) return;
-        if (owner_.activeTab==tab_) owner_.findCount.stringValue=[NSString stringWithFormat:@"%d of %d", active, count];
+        if (owner_.activeTab==tab_) {
+            owner_.findCount.stringValue=[NSString stringWithFormat:@"%d of %d", active, count];
+            if (finalUpdate && count>0 && active>0) [owner_ scrollFindMatchForTab:tab_ identifier:identifier rect:selectionRect];
+        }
     }
 private:
     SLTab *FindTab(CefRefPtr<CefBrowser> browser) {
@@ -1503,7 +1511,231 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 }
 - (void)findNext:(id)sender { if (_activeTab && _activeTab->browser && _findField.stringValue.length) _activeTab->browser->GetHost()->Find(_findField.stringValue.UTF8String,true,false,true); }
 - (void)findPrevious:(id)sender { if (_activeTab && _activeTab->browser && _findField.stringValue.length) _activeTab->browser->GetHost()->Find(_findField.stringValue.UTF8String,false,false,true); }
+- (void)scrollFindMatchForTab:(SLTab *)tab identifier:(int)identifier rect:(CefRect)rect {
+#if CEF_VERSION_MAJOR == 158
+    // Work around upstream CEF #4372 (fixed on master in 32b9e355, not yet in a
+    // published 158+ build): CefBrowserHostBase::Find passes false into
+    // Chromium 158's scroll_to_match argument, so Blink skips scrolling to the
+    // active match while still reporting its active rect here.
+    if (!tab || !tab->browser || identifier<0 || (tab.hasFindScrollID && tab.lastFindScrollID==identifier) || rect.width<=0 || rect.height<=0) return;
+    auto browser=tab->browser;
+    auto main=browser->GetMainFrame();
+    if (!main || !main->IsValid()) return;
+    tab.hasFindScrollID=YES;
+    tab.lastFindScrollID=identifier;
+    double zoom=std::pow(1.2, browser->GetHost()->GetZoomLevel());
+    if (!(zoom>0) || !std::isfinite(zoom)) zoom=1.0;
+    double rx=rect.x/zoom, ry=rect.y/zoom, rw=rect.width/zoom, rh=rect.height/zoom;
+    double tol=fmax(4.0, std::ceil(3.0/zoom));
+    if (!std::isfinite(rx) || !std::isfinite(ry) || !std::isfinite(rw) || !std::isfinite(rh)) return;
+    NSString *query=_findField.stringValue ?: @"";
+    NSData *json=[NSJSONSerialization dataWithJSONObject:@[query] options:0 error:nil];
+    NSString *encoded=json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+    if (!encoded) return;
+    auto sameOrigin=[](const CefString &a, const CefString &b) {
+        CefURLParts pa, pb;
+        if (!CefParseURL(a, pa) || !CefParseURL(b, pb)) return false;
+        NSString *sa=String(CefString(&pa.scheme)).lowercaseString, *sb=String(CefString(&pb.scheme)).lowercaseString;
+        if ([sa isEqual:@"about"] || [sb isEqual:@"about"]) return true;
+        return [sa isEqual:sb] && [String(CefString(&pa.host)).lowercaseString isEqual:String(CefString(&pb.host)).lowercaseString] && [String(CefString(&pa.port)) isEqual:String(CefString(&pb.port))];
+    };
+    CefRefPtr<CefFrame> target=main;
+    CefRefPtr<CefFrame> focused=browser->GetFocusedFrame();
+    if (focused && focused->IsValid()) {
+        CefRefPtr<CefFrame> root=focused;
+        while (root && !root->IsMain()) {
+            CefRefPtr<CefFrame> parent=root->GetParent();
+            if (!parent || !parent->IsValid() || !sameOrigin(root->GetURL(), parent->GetURL())) break;
+            root=parent;
+        }
+        if (root && root->IsValid()) target=root;
+    }
+    static const char kScrollScript[]=R"JS((function(rx,ry,rw,rh,tol,raw){
+'use strict';
+try{
+if(!document||!document.documentElement)return;
+const q=raw.replace(/\r/g,'').toLowerCase(),qTrim=q.trim();
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').toLowerCase();
+const nq=norm(q),nqTrim=nq.trim();
+const offsets=new WeakMap([[document,[0,0]]]);
+const skipTag=t=>t==='script'||t==='style'||t==='noscript'||t==='template'||t==='title';
+const canScroll=(el,cs)=>{
+const ok=v=>v==='auto'||v==='scroll'||v==='overlay';
+return[ok(cs.overflowX)&&el.clientWidth>0&&el.scrollWidth>el.clientWidth+1,ok(cs.overflowY)&&el.clientHeight>0&&el.scrollHeight>el.clientHeight+1];
+};
+const isContaining=(cs,abs)=>(abs&&cs.position!=='static')||cs.transform!=='none'||cs.filter!=='none'||cs.perspective!=='none'||(cs.backdropFilter&&cs.backdropFilter!=='none')||/\b(layout|paint|strict|content)\b/.test(cs.contain||'');
+const overlaps=(l,t,r,b)=>r>=rx-tol&&l<=rx+rw+tol&&b>=ry-tol&&t<=ry+rh+tol;
+const matchesRect=(r,ox,oy)=>r.width>0&&r.height>0&&Math.abs(ox+r.left-rx)<=tol&&Math.abs(oy+r.top-ry)<=tol&&Math.abs(r.width-rw)<=tol&&Math.abs(r.height-rh)<=tol;
+const scopes=[];
+const collect=(root,doc,ox,oy)=>{
+const win=doc.defaultView;if(!win)return;
+const se=doc.scrollingElement;
+const tw=doc.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,{acceptNode:n=>skipTag(n.localName)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});
+let el;
+while((el=tw.nextNode())){
+const tag=el.localName;
+if(el!==se&&(el.scrollHeight>el.clientHeight+1||el.scrollWidth>el.clientWidth+1)){
+const cs=win.getComputedStyle(el),[sx,sy]=canScroll(el,cs);
+if(sx||sy){
+const r=el.getBoundingClientRect(),cl=ox+r.left+el.clientLeft,ct=oy+r.top+el.clientTop;
+const flex=cs.display==='flex'||cs.display==='inline-flex';
+const revX=(cs.direction==='rtl')!==(flex&&cs.flexDirection==='row-reverse');
+const revY=flex&&cs.flexDirection==='column-reverse';
+const sl=revX?(el.scrollWidth-el.clientWidth+el.scrollLeft):el.scrollLeft;
+const st=revY?(el.scrollHeight-el.clientHeight+el.scrollTop):el.scrollTop;
+if(overlaps(cl-sl,ct-st,cl-sl+el.scrollWidth,ct-st+el.scrollHeight))scopes.push({root:el,doc,ox,oy});
+}
+}
+if(el.shadowRoot)collect(el.shadowRoot,doc,ox,oy);
+if(tag==='iframe'||tag==='frame'){
+try{
+const cd=el.contentDocument,r=el.getBoundingClientRect();
+if(cd&&cd.documentElement&&(r.width>0||r.height>0)){
+const cs=win.getComputedStyle(el);
+const iox=ox+r.left+(parseFloat(cs.borderLeftWidth)||0)+(parseFloat(cs.paddingLeft)||0);
+const ioy=oy+r.top+(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.paddingTop)||0);
+offsets.set(cd,[iox,ioy]);
+scopes.push({root:cd.documentElement,doc:cd,ox:iox,oy:ioy});
+collect(cd.documentElement,cd,iox,ioy);
+}
+}catch(_){}
+}
+}
+};
+collect(document.documentElement,document,0,0);
+const centerAxis=(a,b,va,vb)=>{
+if(b-a>vb-va)return(a<va||a>vb)?a-va:0;
+return(a<va||b>vb)?(a+b)/2-(va+vb)/2:0;
+};
+const box={l:rx,t:ry,r:rx+rw,b:ry+rh};
+const scrollWindow=(win,doc)=>{
+const[ox,oy]=offsets.get(doc)||[0,0];
+const vw=doc.documentElement.clientWidth||win.innerWidth,vh=doc.documentElement.clientHeight||win.innerHeight;
+const dx=centerAxis(box.l,box.r,ox,ox+vw),dy=centerAxis(box.t,box.b,oy,oy+vh);
+if(!dx&&!dy)return;
+const bx=win.scrollX,by=win.scrollY;
+win.scrollTo({left:bx+dx,top:by+dy,behavior:'instant'});
+const ax=win.scrollX-bx,ay=win.scrollY-by;
+box.l-=ax;box.r-=ax;box.t-=ay;box.b-=ay;
+};
+if(scopes.length){
+const matchControl=(el,ox,oy)=>{
+const tag=el.localName;
+if(tag!=='input'&&tag!=='textarea')return false;
+if(tag==='input'&&(el.type==='password'||el.type==='hidden'))return false;
+const r=el.getBoundingClientRect();if(!r.width&&!r.height)return false;
+const cl=ox+r.left-el.scrollLeft,ct=oy+r.top-el.scrollTop;
+if(!overlaps(cl,ct,cl+Math.max(r.width,el.scrollWidth),ct+Math.max(r.height,el.scrollHeight)))return false;
+const v=el.value||'';
+return!q||v.toLowerCase().includes(q)||(nq&&norm(v).includes(nq));
+};
+const visited=new Set();
+const findIn=(root,doc,ox,oy,pass)=>{
+const range=doc.createRange();let fallback=null,bestDist=Infinity;
+const walk=node=>{
+const tw=doc.createTreeWalker(node,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{acceptNode:n=>(n.nodeType===1&&(visited.has(n)||skipTag(n.localName)))?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});
+let cur;
+while((cur=tw.nextNode())){
+if(cur.nodeType===1){
+if(pass===1&&matchControl(cur,ox,oy))return{node:cur,doc};
+if(cur.shadowRoot){const hit=walk(cur.shadowRoot);if(hit)return hit;}
+continue;
+}
+const data=cur.data;if(!data||(qTrim&&!data.trim()))continue;
+const p=cur.parentElement;if(p&&p.localName==='textarea')continue;
+if(pass===0){
+if(!q||data.length<q.length)continue;
+const low=data.toLowerCase();if(low.length!==data.length)continue;
+let idx=low.indexOf(q);if(idx===-1)continue;
+range.selectNodeContents(cur);
+const nr=range.getBoundingClientRect();
+if(!overlaps(ox+nr.left,oy+nr.top,ox+nr.right,oy+nr.bottom))continue;
+while(idx!==-1){
+range.setStart(cur,idx);range.setEnd(cur,idx+q.length);
+if(matchesRect(range.getBoundingClientRect(),ox,oy))return{node:cur,doc};
+idx=low.indexOf(q,idx+1);
+}
+}else{
+range.selectNodeContents(cur);
+const nr=range.getBoundingClientRect();
+if((!nr.width&&!nr.height)||!overlaps(ox+nr.left,oy+nr.top,ox+nr.right,oy+nr.bottom))continue;
+const host=p?(p.closest('p,div,li,td,th,pre,blockquote,h1,h2,h3,h4,h5,h6,dt,dd,figcaption,summary,tr,ul,ol,table,form,section,article,main,aside,nav,header,footer')||p):null;
+if(!nqTrim||(host&&norm(host.textContent||'').includes(nqTrim))){
+const d=Math.hypot(ox+nr.left-rx,oy+nr.top-ry);
+if(d<bestDist){bestDist=d;fallback={node:cur,doc};}
+}
+}
+}
+return null;
+};
+if(pass===1&&root.nodeType===1&&matchControl(root,ox,oy))return{node:root,doc};
+return walk(root)||fallback;
+};
+let found=null;
+for(let pass=0;pass<2&&!found;pass++){
+visited.clear();
+for(let i=scopes.length-1;i>=0;i--){
+const s=scopes[i];
+found=findIn(s.root,s.doc,s.ox,s.oy,pass);
+if(found)break;
+visited.add(s.root);
+}
+}
+if(found){
+let doc=found.doc;
+let el=found.node.nodeType===1?found.node:(found.node.assignedSlot||found.node.parentElement||(found.node.getRootNode&&found.node.getRootNode().host)||null);
+let mode='normal',isSelf=found.node.nodeType===1;
+while(doc&&doc.defaultView){
+const win=doc.defaultView,se=doc.scrollingElement,[ox,oy]=offsets.get(doc)||[0,0];
+while(el){
+const cs=win.getComputedStyle(el);
+if(mode==='normal'||isContaining(cs,mode==='abs')){
+mode='normal';
+if(el!==se&&(!isSelf||el.localName==='textarea'||el.localName==='input')){
+const[sx,sy]=canScroll(el,cs);
+if(sx||sy){
+const er=el.getBoundingClientRect(),vl=ox+er.left+el.clientLeft,vt=oy+er.top+el.clientTop;
+const dx=sx?centerAxis(box.l,box.r,vl,vl+el.clientWidth):0;
+const dy=sy?centerAxis(box.t,box.b,vt,vt+el.clientHeight):0;
+if(dx||dy){
+const bl=el.scrollLeft,bt=el.scrollTop;
+el.scrollTo({left:bl+dx,top:bt+dy,behavior:'instant'});
+const al=el.scrollLeft-bl,at=el.scrollTop-bt;
+box.l-=al;box.r-=al;box.t-=at;box.b-=at;
+}
+}
+}
+if(cs.position==='fixed')mode='fixed';
+else if(cs.position==='absolute')mode='abs';
+}
+isSelf=false;
+const rn=el.getRootNode?el.getRootNode():null;
+el=el.assignedSlot||el.parentElement||(rn&&rn.host)||null;
+}
+if(mode!=='fixed')scrollWindow(win,doc);
+const fe=win!==window?win.frameElement:null;
+if(!fe||!fe.ownerDocument)break;
+const fcs=fe.ownerDocument.defaultView.getComputedStyle(fe);
+mode=fcs.position==='fixed'?'fixed':(fcs.position==='absolute'?'abs':'normal');
+doc=fe.ownerDocument;
+const rn=fe.getRootNode?fe.getRootNode():null;
+el=fe.assignedSlot||fe.parentElement||(rn&&rn.host)||null;
+}
+return;
+}
+}
+scrollWindow(window,document);
+}catch(_){}
+})JS";
+    NSString *script=[NSString stringWithFormat:@"%s)(%0.3f,%0.3f,%0.3f,%0.3f,%0.3f,%@[0]);",kScrollScript,rx,ry,rw,rh,tol,encoded];
+    target->ExecuteJavaScript(script.UTF8String, target->GetURL(), 0);
+    for (CefRefPtr<CefFrame> ancestor=target->GetParent(); ancestor && ancestor->IsValid(); ancestor=ancestor->GetParent()) {
+        ancestor->ExecuteJavaScript("(()=>{try{let f=document.activeElement;while(f&&f.shadowRoot&&f.shadowRoot.activeElement)f=f.shadowRoot.activeElement;if(f&&(f.localName==='iframe'||f.localName==='frame'))f.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});}catch(_){}})()", ancestor->GetURL(), 0);
+    }
+#endif
+}
 - (void)closeFind:(id)sender {
+    if (_activeTab) _activeTab.hasFindScrollID=NO;
     if (_activeTab && _activeTab->browser) _activeTab->browser->GetHost()->StopFinding(true);
     [_window makeFirstResponder:nil];
     _finding=NO; _findCount.stringValue=@""; [self layout];
@@ -1530,7 +1762,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         // CEF restarts when the query changes. Request an active match too;
         // a false final argument only counts matches in the Chrome runtime.
         if (_findField.stringValue.length) _activeTab->browser->GetHost()->Find(_findField.stringValue.UTF8String,true,false,true);
-        else { _activeTab->browser->GetHost()->StopFinding(true); _findCount.stringValue=@""; }
+        else { _activeTab.hasFindScrollID=NO; _activeTab->browser->GetHost()->StopFinding(true); _findCount.stringValue=@""; }
     }
 }
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)command {

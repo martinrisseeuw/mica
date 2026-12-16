@@ -17,7 +17,42 @@ options = parser.parse_args()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = b'<!doctype html><title>Find fixture</title><p>m</p><p>m</p><p>m</p><input placeholder="Type here">'
+        if self.path == '/scroll':
+            body = (
+                b'<!doctype html><title>Find scroll fixture</title>'
+                b'<style>'
+                b'html{scroll-behavior:smooth}'
+                b'body{margin:0;width:3600px;height:6200px;position:relative;font:16px/1.4 sans-serif}'
+                b'#pane{position:absolute;top:40px;left:40px;width:320px;height:180px;overflow:auto;border:1px solid #999}'
+                b'#pane-inner{height:1600px;position:relative}'
+                b'#pane-hit{position:absolute;top:980px;left:12px;margin:0}'
+                b'#pane-split{position:absolute;top:1280px;left:12px;margin:0}'
+                b'#frame{position:absolute;top:40px;left:400px;width:280px;height:180px;border:8px solid #999;padding:4px}'
+                b'#near{position:absolute;top:250px;left:40px;margin:0}'
+                b'#mid{position:absolute;top:2200px;left:40px;margin:0}'
+                b'#far{position:absolute;top:4800px;left:40px;margin:0}'
+                b'#wide{position:absolute;top:2200px;left:2600px;margin:0;white-space:nowrap}'
+                b'#zoomhit{position:absolute;top:3600px;left:40px;margin:0}'
+                b'</style>'
+                b'<div id="pane"><div id="pane-inner">'
+                b'<p id="pane-hit">paneneedle</p>'
+                b'<p id="pane-split"><b>split</b>needle</p>'
+                b'</div></div>'
+                b'<iframe id="frame" src="/frame"></iframe>'
+                b'<p id="near">visibleanchor</p>'
+                b'<p id="mid">farneedle</p>'
+                b'<p id="far">farneedle</p>'
+                b'<p id="wide">wideneedle</p>'
+                b'<p id="zoomhit">zoomneedle</p>'
+            )
+        elif self.path == '/frame':
+            body = (
+                b'<!doctype html><style>body{margin:0;height:1400px;position:relative;font:16px/1.4 sans-serif}'
+                b'#inner{position:absolute;top:900px;left:12px;margin:0}</style>'
+                b'<p id="inner">frameneedle</p>'
+            )
+        else:
+            body = b'<!doctype html><title>Find fixture</title><p>m</p><p>m</p><p>m</p><input placeholder="Type here">'
         self.send_response(200)
         self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))

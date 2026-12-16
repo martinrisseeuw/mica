@@ -16,7 +16,7 @@
     if (!NSApp.active) { [NSApp activateIgnoringOtherApps:YES]; return; }
     static NSInteger lastStep=-1, waiting=0;
     if (lastStep!=_smokeStep) { lastStep=_smokeStep; waiting=0; }
-    if (++waiting>30) { [self smokeFinish:[NSString stringWithFormat:@"Find step %ld stalled (query %@, result %@)",(long)_smokeStep,_findField.stringValue,_findCount.stringValue]]; return; }
+    if (++waiting>30) { [self smokeFinish:[NSString stringWithFormat:@"Find step %ld stalled (query %@, result %@, title %@)",(long)_smokeStep,_findField.stringValue,_findCount.stringValue,_activeTab.title]]; return; }
     if (_smokeTicks%10==0) fprintf(stderr,"find: step=%ld query=%s count=%s key=%s\n",(long)_smokeStep,
         _findField.stringValue.UTF8String,_findCount.stringValue.UTF8String,NSStringFromClass(NSApp.keyWindow.class).UTF8String);
     switch (_smokeStep) {
@@ -87,6 +87,102 @@
                 [self smokeFinish:@"Escape did not close Find and return keyboard focus to the page"]; return;
             }
             [_smokeChecks addObject:@"Escape dismisses Find and restores page keyboard focus"];
+            [self navigate:[_smokeURL stringByAppendingString:@"scroll"]]; _smokeStep=22; break;
+        case 22:
+            if (_activeTab.loading || ![_activeTab.title isEqual:@"Find scroll fixture"]) return;
+            _activeTab->chrome->Focus(); _smokeStep=23; break;
+        case 23:
+            if (NSApp.keyWindow!=_activeTab->chrome->NativeWindow()) return;
+            [self findSmokeKey:@"f" code:3 flags:NSEventModifierFlagCommand]; _smokeStep=24; break;
+        case 24:
+            if (!_finding || !_findField.currentEditor) return;
+            [(NSTextView *)_findField.currentEditor insertText:@"visibleanchor" replacementRange:NSMakeRange(0,_findField.stringValue.length)];
+            _smokeStep=25; break;
+        case 25:
+            if (![_findCount.stringValue isEqual:@"1 of 1"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const r=document.getElementById('near').getBoundingClientRect();const ok=window.scrollY===0&&r.top>=0&&r.bottom<=innerHeight&&!getSelection().toString();document.title=(ok?'ok:25':'wait:25')+' y='+Math.round(scrollY)+' t='+Math.round(r.top)+' b='+Math.round(r.bottom);})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:25"]) return;
+            [_smokeChecks addObject:@"Already-visible matches do not trigger unnecessary scrolling or mutate selection"];
+            [(NSTextView *)_findField.currentEditor insertText:@"farneedle" replacementRange:NSMakeRange(0,_findField.stringValue.length)];
+            _smokeStep=26; break;
+        case 26:
+            if (![_findCount.stringValue isEqual:@"1 of 2"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const r=document.getElementById('mid').getBoundingClientRect();const ok=scrollY>1000&&r.top>=0&&r.bottom<=innerHeight&&!getSelection().toString();document.title=(ok?'ok:26':'wait:26')+' y='+Math.round(scrollY)+' t='+Math.round(r.top)+' b='+Math.round(r.bottom)+' h='+innerHeight;})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:26"]) return;
+            [_smokeChecks addObject:@"Typing an offscreen query scrolls the first match into view despite smooth scroll CSS"];
+            [self findSmokeKey:@"\r" code:36 flags:0]; _smokeStep=27; break;
+        case 27:
+            if (![_findCount.stringValue isEqual:@"2 of 2"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const r=document.getElementById('far').getBoundingClientRect();const ok=scrollY>3000&&r.top>=0&&r.bottom<=innerHeight;document.title=(ok?'ok:27':'wait:27')+' y='+Math.round(scrollY)+' t='+Math.round(r.top)+' b='+Math.round(r.bottom);})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:27"]) return;
+            [self findSmokeKey:@"\r" code:36 flags:NSEventModifierFlagShift]; _smokeStep=28; break;
+        case 28:
+            if (![_findCount.stringValue isEqual:@"1 of 2"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const r=document.getElementById('mid').getBoundingClientRect();const ok=scrollY>1000&&scrollY<2500&&r.top>=0&&r.bottom<=innerHeight;document.title=(ok?'ok:28':'wait:28')+' y='+Math.round(scrollY)+' t='+Math.round(r.top)+' b='+Math.round(r.bottom);})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:28"]) return;
+            [_smokeChecks addObject:@"Return and Shift-Return scroll forward and backward between offscreen matches"];
+            [(NSTextView *)_findField.currentEditor insertText:@"wideneedle" replacementRange:NSMakeRange(0,_findField.stringValue.length)];
+            _smokeStep=29; break;
+        case 29:
+            if (![_findCount.stringValue isEqual:@"1 of 1"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const r=document.getElementById('wide').getBoundingClientRect();const ok=scrollX>1000&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;document.title=(ok?'ok:29':'wait:29')+' x='+Math.round(scrollX)+' l='+Math.round(r.left)+' r='+Math.round(r.right)+' w='+innerWidth;})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:29"]) return;
+            [_smokeChecks addObject:@"Horizontally offscreen matches scroll into view"];
+            [(NSTextView *)_findField.currentEditor insertText:@"paneneedle" replacementRange:NSMakeRange(0,_findField.stringValue.length)];
+            _smokeStep=30; break;
+        case 30:
+            if (![_findCount.stringValue isEqual:@"1 of 1"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const p=document.getElementById('pane'),pr=p.getBoundingClientRect(),r=document.getElementById('pane-hit').getBoundingClientRect();const ok=p.scrollTop>500&&r.top>=pr.top&&r.bottom<=pr.bottom&&r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth;document.title=(ok?'ok:30':'wait:30')+' st='+Math.round(p.scrollTop)+' t='+Math.round(r.top)+' pt='+Math.round(pr.top)+' pb='+Math.round(pr.bottom);})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:30"]) return;
+            [_smokeChecks addObject:@"Matches inside nested scrollable containers scroll both the container and page into view"];
+            [(NSTextView *)_findField.currentEditor insertText:@"splitneedle" replacementRange:NSMakeRange(0,_findField.stringValue.length)];
+            _smokeStep=31; break;
+        case 31:
+            if (![_findCount.stringValue isEqual:@"1 of 1"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const p=document.getElementById('pane'),pr=p.getBoundingClientRect(),r=document.getElementById('pane-split').getBoundingClientRect();const ok=p.scrollTop>900&&r.top>=pr.top&&r.bottom<=pr.bottom;document.title=(ok?'ok:31':'wait:31')+' st='+Math.round(p.scrollTop)+' t='+Math.round(r.top)+' pt='+Math.round(pr.top)+' pb='+Math.round(pr.bottom);})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:31"]) return;
+            [_smokeChecks addObject:@"Matches split across inline tags inside scrollable containers scroll into view"];
+            [(NSTextView *)_findField.currentEditor insertText:@"frameneedle" replacementRange:NSMakeRange(0,_findField.stringValue.length)];
+            _smokeStep=32; break;
+        case 32:
+            if (![_findCount.stringValue isEqual:@"1 of 1"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const f=document.getElementById('frame'),cw=f.contentWindow,r=f.contentDocument.getElementById('inner').getBoundingClientRect();const ok=cw.scrollY>500&&r.top>=0&&r.bottom<=cw.innerHeight;document.title=(ok?'ok:32':'wait:32')+' fy='+Math.round(cw.scrollY)+' t='+Math.round(r.top)+' b='+Math.round(r.bottom)+' fh='+cw.innerHeight;})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:32"]) return;
+            [_smokeChecks addObject:@"Matches inside same-origin iframes scroll into view"];
+            _activeTab->browser->GetHost()->SetZoomLevel(2.0);
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("window.scrollTo({left:0,top:0,behavior:'instant'});document.title='zoom-ready';","",0);
+            _smokeStep=33; break;
+        case 33:
+            if (![_activeTab.title isEqual:@"zoom-ready"]) return;
+            [(NSTextView *)_findField.currentEditor insertText:@"zoomneedle" replacementRange:NSMakeRange(0,_findField.stringValue.length)];
+            _smokeStep=34; break;
+        case 34:
+            if (![_findCount.stringValue isEqual:@"1 of 1"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const r=document.getElementById('zoomhit').getBoundingClientRect();const ok=scrollY>2000&&r.top>=0&&r.bottom<=innerHeight;document.title=(ok?'ok:34':'wait:34')+' y='+Math.round(scrollY)+' t='+Math.round(r.top)+' b='+Math.round(r.bottom)+' h='+innerHeight;})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:34"]) return;
+            [_smokeChecks addObject:@"Offscreen matches scroll accurately while page zoom is active"];
+            _activeTab->browser->GetHost()->SetZoomLevel(0.0);
+            [self closeFind:nil];
+            // Also verify the very first find request (identifier 0) on a fresh tab scrolls.
+            [self addTabURL:[_smokeURL stringByAppendingString:@"scroll"]]; _smokeStep=36; break;
+        case 36:
+            if (_activeTab.loading || !_activeTab->browser || ![_activeTab.title isEqual:@"Find scroll fixture"]) return;
+            [self find:nil];
+            if (!_findField.currentEditor) return;
+            [(NSTextView *)_findField.currentEditor insertText:@"farneedle" replacementRange:NSMakeRange(0,_findField.stringValue.length)];
+            _smokeStep=37; break;
+        case 37:
+            if (![_findCount.stringValue isEqual:@"1 of 2"]) return;
+            _activeTab->browser->GetMainFrame()->ExecuteJavaScript("(()=>{const r=document.getElementById('mid').getBoundingClientRect();const ok=scrollY>1000&&r.top>=0&&r.bottom<=innerHeight;document.title=(ok?'ok:37':'wait:37')+' y='+Math.round(scrollY)+' t='+Math.round(r.top)+' b='+Math.round(r.bottom);})()","",0);
+            if (![_activeTab.title hasPrefix:@"ok:37"]) return;
+            [_smokeChecks addObject:@"The very first search in a new tab (request ID 0) scrolls to an offscreen match"];
+            [self closeFind:nil];
+            [self closeActiveTab:nil]; _smokeStep=38; break;
+        case 38:
+            if (_closingTabs.count || !_activeTab->browser) return;
+            [self navigate:_smokeURL]; _smokeStep=35; break;
+        case 35:
+            if (_activeTab.loading || ![_activeTab.title isEqual:@"Find fixture"]) return;
             _sidebarVisible=NO; _sidebarReveal=0; [self layout];
             [self focusAddress:nil];
             [self findSmokeKey:@"f" code:3 flags:NSEventModifierFlagCommand]; _smokeStep=11; break;
