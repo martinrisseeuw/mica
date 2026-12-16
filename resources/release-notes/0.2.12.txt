@@ -1,0 +1,9 @@
+Mica is now Dora. Existing spaces, tabs, pins, extensions, saved sign-ins, and Keychain data stay intact under the same bundle identifier and profile folder. dora://extensions/ is now the default extension-manager address (mica:// and searchlight:// remain supported). Note: updating in place from Mica replaces the app inside /Applications/Mica.app; quit the browser and rename it to Dora.app (or drag Dora.app from the DMG into Applications and remove Mica.app) if you want the updated filename.
+
+Drag pinned tabs in the sidebar to reorder them or move them into and out of folders; press Escape to cancel a drag. Start-page pin shortcuts now match the sidebar order.
+
+Right-click a pinned tab and choose Rename Pin to give it a custom label that persists across page title updates, reloads, and restarts. Leave the field blank to return to the page title.
+
+Closing or unloading the active tab now returns to the most recently visited open tab in the space while keeping unloaded pins closed until selected.
+
+Fixed docked DevTools corner alignment so the page, resize divider, and DevTools panel share one 8 pt rounded outer outline with square inner seams across bottom, left, and right docks.

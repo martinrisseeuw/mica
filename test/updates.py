@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise a real signed Sparkle replacement and Dora shutdown in an isolated copy."""
+import argparse
 import functools
 import http.server
 import json
@@ -41,6 +42,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--host', type=Path, help='Existing .app bundle to upgrade from (e.g. a prior Mica.app)')
+    args = parser.parse_args()
     checks = []
     ARTIFACTS.mkdir(exist_ok=True)
     (ARTIFACTS/'update-result.json').write_text(json.dumps({'passed': False, 'checks': []})+'\n')
@@ -50,8 +54,13 @@ def main():
     host_source = ROOT/'dist/Dora.app'
     previous_release = ROOT/'dist/Dora-notarized.app'
     previous_info = previous_release/'Contents/Info.plist'
-    if previous_info.is_file() and plistlib.loads(previous_info.read_bytes())['CFBundleVersion'] == previous_build:
+    if args.host:
+        host_source = args.host.resolve()
+        host_build = int(plistlib.loads((host_source/'Contents/Info.plist').read_bytes())['CFBundleVersion'])
+        previous_build = str(min(host_build, int(target_build)-1))
+    elif previous_info.is_file() and plistlib.loads(previous_info.read_bytes())['CFBundleVersion'] == previous_build:
         host_source = previous_release
+    host_bundle_name = plistlib.loads((host_source/'Contents/Info.plist').read_bytes())['CFBundleName'] + '.app'
     identifier = 'nl.martnr.mica.update-test.' + uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix='searchlight-smoke-update-') as directory:
         # Mica canonicalizes its profile path; use the same /private/var path
@@ -63,7 +72,7 @@ def main():
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Handler, directory=str(web)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f'http://127.0.0.1:{server.server_port}'
-        host = root / 'Dora.app'
+        host = root / host_bundle_name
         payload = root / 'payload'; payload.mkdir()
         target = payload / 'Dora.app'
         for app, build, source in [(host, previous_build, host_source), (target, target_build, ROOT/'dist/Dora.app')]:
@@ -80,8 +89,8 @@ def main():
         run('hdiutil', 'create', '-volname', 'Mica update fixture', '-srcfolder', payload,
             '-format', 'UDZO', archive)
         tool = ROOT / 'vendor/sparkle/bin/sign_update'
-        args = [tool, '--account', config['keychainAccount']]
-        signature = subprocess.check_output([*map(str, args), '-p', str(archive)], text=True).strip()
+        sign_args = [tool, '--account', config['keychainAccount']]
+        signature = subprocess.check_output([*map(str, sign_args), '-p', str(archive)], text=True).strip()
         rss = ET.Element('rss', {'version': '2.0'})
         channel = ET.SubElement(rss, 'channel')
         ET.SubElement(channel, 'title').text = 'Isolated update fixture'
@@ -94,13 +103,13 @@ def main():
                      'type': 'application/octet-stream', f'{{{NS}}}edSignature': signature})
         feed = web / 'appcast.xml'
         ET.ElementTree(rss).write(feed, encoding='utf-8', xml_declaration=True)
-        run(*args, feed)
-        run(*args, '--verify', feed)
+        run(*sign_args, feed)
+        run(*sign_args, '--verify', feed)
         bad = root / 'tampered.xml'; bad.write_bytes(feed.read_bytes().replace(b'Update fixture', b'Tampered fixture'))
-        result = subprocess.run(list(map(str, [*args, '--verify', bad])), capture_output=True)
+        result = subprocess.run(list(map(str, [*sign_args, '--verify', bad])), capture_output=True)
         assert result.returncode != 0, 'Tampered feed was accepted'
         checks.append('Signed update feed verifies and altered metadata is rejected')
-        run(*args, '--verify', archive, signature)
+        run(*sign_args, '--verify', archive, signature)
         checks.append('Update archive Ed25519 signature verifies')
         space, tab = str(uuid.uuid4()), str(uuid.uuid4())
         session = {'version': 1, 'activeSpace': space, 'sidebarVisible': False, 'adblockEnabled': True,
@@ -114,8 +123,9 @@ def main():
         env.pop('MICA_PROFILE', None)
         for phase in ['install', 'verify']:
             env['SEARCHLIGHT_UPDATE_PROBE'] = phase
+            executable = plistlib.loads((host/'Contents/Info.plist').read_bytes())['CFBundleExecutable']
             with (ARTIFACTS / f'update-{phase}.log').open('w') as log:
-                app = subprocess.Popen([str(host/'Contents/MacOS/Dora')], env=env, stdout=log, stderr=log)
+                app = subprocess.Popen([str(host/'Contents/MacOS'/executable)], env=env, stdout=log, stderr=log)
                 try:
                     code = app.wait(timeout=120)
                 except subprocess.TimeoutExpired:
@@ -130,14 +140,25 @@ def main():
             if phase == 'install':
                 assert result['stage'] == 'ready', result
                 deadline = time.monotonic() + 60
+                candidates = [host] if host.name == 'Dora.app' else [host, root / 'Dora.app']
                 while time.monotonic() < deadline:
-                    try:
-                        if plistlib.loads((host/'Contents/Info.plist').read_bytes())['CFBundleVersion'] == target_build: break
-                    except FileNotFoundError: pass
+                    replaced = False
+                    for candidate in candidates:
+                        try:
+                            if plistlib.loads((candidate/'Contents/Info.plist').read_bytes())['CFBundleVersion'] == target_build:
+                                host = candidate
+                                replaced = True
+                                break
+                        except FileNotFoundError:
+                            pass
+                    if replaced:
+                        break
                     time.sleep(0.25)
                 else: raise AssertionError('Sparkle did not replace the app after clean shutdown')
+                updated_info = plistlib.loads((host/'Contents/Info.plist').read_bytes())
+                assert updated_info['CFBundleDisplayName'] == 'Dora' and updated_info['CFBundleExecutable'] == 'Dora', updated_info
                 run('codesign', '--verify', '--deep', '--strict', host)
-                checks.append('Sparkle downloads, validates and replaces a real Dora bundle after graceful CEF shutdown')
+                checks.append(f'Sparkle downloads, validates and replaces {host_bundle_name} with Dora ({host.name}) after graceful CEF shutdown')
             else:
                 assert result['stage'] == 'relaunched' and result['version'] == target_build, result
                 saved = json.loads((profile/'session.json').read_text())
