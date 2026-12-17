@@ -47,7 +47,7 @@ Right-click a tab for its actions. **⌘W or the pin's × closes its live page**
 
 Use **File → New Folder** or **right-click a tab → Move to Folder → New Folder**. Moving an ordinary tab into a folder pins it. Click a folder to expand/collapse; its context menu renames it or removes the folder while keeping its pins. Folders currently have one level. Click **⋯ beside the space name** for Rename Space, New Folder, New Space, and Delete Space. The space dropdown still switches spaces; the File menu and shortcuts remain available. **space name → ⋯ → Delete Space…** (also in **File → Delete Space…**) closes its tabs and removes it from the space picker after confirmation; at least one space must remain. Website data and installed extensions remain on disk, and `removed-spaces.json` retains a recovery copy of the removed space’s tabs and folders. This is not a website-data eraser.
 
-Choose **Dora → Make Dora Default Browser…** to request HTTP and HTTPS link handling through macOS. The system asks for consent; this never runs automatically. Links from other apps open in the active space. Only web URLs are accepted from external applications.
+Choose **Dora → Make Dora Default Browser…** to request HTTP and HTTPS link handling through macOS. The system asks for consent; this never runs automatically. Only `http` and `https` URLs are accepted from external applications. Use **Dora → Settings…** (`⌘,`) to add ordered link rules (`Contains`, `Domain`, or `Starts with`, matched case-insensitively against host and path, ignoring query strings and fragments) that open matching external links in a specific space; unmatched links open in the active space.
 
 Website buttons such as **Open Claude** can open installed desktop apps. Click the
 button, then choose **Open App** in Dora’s confirmation, which names the current
@@ -68,6 +68,7 @@ Every placement uses Chromium’s bundled DevTools frontend and CEF’s native p
 
 | Shortcut | Action |
 | --- | --- |
+| ⌘, | Settings (link rules) |
 | ⌘L | Address/search |
 | ⌘T | New tab |
 | ⌘W | Close tab; unload a pin |

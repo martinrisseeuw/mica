@@ -21,9 +21,17 @@
     for (NSString *argument in arguments) { NSString *url=SLExternalWebURL(argument); if (url) [urls addObject:url]; }
     if (!urls.count) return;
     if (!_window) { [_pendingExternalURLs addObjectsFromArray:urls]; return; }
+    // Keep unmatched URLs in the space that was active before this batch started.
+    SLSpace *fallbackSpace=(_activeSpace && !_activeSpace.removing) ? _activeSpace : nil;
     for (NSString *url in urls) {
-        // Reuse an untouched empty tab; otherwise open a separate tab.
-        if (!_activeTab.url.length && !_homeAddress.stringValue.length) [self navigate:url];
+        NSString *matchedID=SLMatchExternalLinkSpaceID(_externalLinkRules,url);
+        SLSpace *target=matchedID ? [self spaceWithID:matchedID] : nil;
+        if (!target) target=(fallbackSpace && !fallbackSpace.removing) ? fallbackSpace : _activeSpace;
+        BOOL switched=(target && target!=_activeSpace);
+        if (switched) [self activateSpace:target];
+        // Reuse an untouched empty tab in the target space; otherwise open a separate tab.
+        BOOL untouchedEmpty=!_activeTab.url.length && (switched || !_homeAddress.stringValue.length);
+        if (untouchedEmpty) [self navigate:url];
         else [self addTabURL:url];
     }
     [NSApp activateIgnoringOtherApps:YES]; [_window makeKeyAndOrderFront:nil];

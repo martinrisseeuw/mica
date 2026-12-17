@@ -159,14 +159,151 @@ NSString *SLNextTabAfterClose(NSArray<NSString *> *recentIDs, NSArray<NSString *
     for (NSString *uid in eligibleIDs) if (![uid isEqual:closingID]) return uid;
     return nil;
 }
-NSDictionary *SLDefaultSession(void) {
-    NSString *space = SLNewID(), *tab = SLNewID();
-    return @{@"version": @1, @"activeSpace": space, @"sidebarVisible": @YES, @"sidebarWidth":@216, @"adblockEnabled": @YES, @"adblockPausedHosts": @[], @"devToolsPosition": @"bottom", @"devToolsWidth": @420, @"devToolsHeight": @340,
-      @"spaces": @[@{@"id": space, @"name": @"Development", @"activeTab": tab, @"folders":@[],
-        @"tabs": @[@{@"id": tab, @"title": @"New tab", @"url": @"", @"pinned": @NO}]}]};
-}
 static BOOL ValidID(id value) {
     return [value isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:value] != nil;
+}
+static NSString *FailRule(NSString *__autoreleasing *errorOut, NSString *message) {
+    if (errorOut) *errorOut = message;
+    return nil;
+}
+NSString *SLValidateExternalLinkPattern(id pattern, id mode, NSString *__autoreleasing *errorOut) {
+    if (errorOut) *errorOut = nil;
+    if (![mode isKindOfClass:NSString.class] || ![@[@"contains",@"domain",@"prefix"] containsObject:mode]) {
+        return FailRule(errorOut, @"Choose Contains, Domain, or Starts with.");
+    }
+    if (![pattern isKindOfClass:NSString.class]) return FailRule(errorOut, @"Enter a URL pattern.");
+    NSString *trimmed = [(NSString *)pattern stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!trimmed.length) return FailRule(errorOut, @"Enter a URL pattern.");
+    if ([trimmed rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+        return FailRule(errorOut, @"Patterns can’t contain control characters.");
+    }
+    if (trimmed.length > 512) return FailRule(errorOut, @"Patterns must be 512 characters or fewer.");
+    if ([trimmed containsString:@"?"] || [trimmed containsString:@"#"]) {
+        return FailRule(errorOut, @"Query strings and fragments aren’t matched.");
+    }
+    if ([trimmed rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) {
+        return FailRule(errorOut, @"Patterns can’t contain spaces.");
+    }
+    if ([mode isEqual:@"domain"]) {
+        NSString *value = trimmed.lowercaseString;
+        if ([value hasPrefix:@"https://"]) value = [value substringFromIndex:8];
+        else if ([value hasPrefix:@"http://"]) value = [value substringFromIndex:7];
+        while ([value hasSuffix:@"/"]) value = [value substringToIndex:value.length - 1];
+        if ([value containsString:@"*"]) return FailRule(errorOut, @"Enter a domain without * (subdomains match automatically).");
+        if ([value containsString:@"/"]) return FailRule(errorOut, @"Domain rules only match a host name. Use Contains or Starts with for paths.");
+        if ([value containsString:@"@"]) return FailRule(errorOut, @"Domain rules can’t include a username or @.");
+        if ([value containsString:@":"]) return FailRule(errorOut, @"Domain rules only match a host name without a scheme or port.");
+        if ([value hasSuffix:@"."]) value = [value substringToIndex:value.length - 1];
+        static NSCharacterSet *invalidHost;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            invalidHost = [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789.-_"] invertedSet];
+        });
+        if (!value.length || value.length > 253 || [value hasPrefix:@"."] || [value containsString:@".."] ||
+            [value rangeOfCharacterFromSet:invalidHost].location != NSNotFound) {
+            return FailRule(errorOut, @"Enter a valid domain like dpgmedia.nl.");
+        }
+        NSURLComponents *parts = [NSURLComponents componentsWithString:[@"https://" stringByAppendingString:value]];
+        if (!parts || parts.user || parts.password || parts.port || parts.path.length || parts.query || parts.fragment ||
+            ![parts.host.lowercaseString isEqual:value]) {
+            return FailRule(errorOut, @"Enter a valid domain like dpgmedia.nl.");
+        }
+        return value;
+    }
+    if ([mode isEqual:@"prefix"]) {
+        NSString *lower = trimmed.lowercaseString;
+        if ([lower isEqual:@"http://"] || [lower isEqual:@"https://"]) {
+            return FailRule(errorOut, @"Enter a domain or path after the scheme.");
+        }
+        return trimmed;
+    }
+    return trimmed;
+}
+NSArray<NSDictionary *> *SLSanitizeExternalLinkRules(id rawRules, NSSet<NSString *> *validSpaceIDs, NSSet<NSString *> *reservedIDs) {
+    NSMutableArray<NSDictionary *> *rules = [NSMutableArray array];
+    if (![rawRules isKindOfClass:NSArray.class] || !validSpaceIDs.count) return rules;
+    NSMutableSet<NSString *> *seen = reservedIDs ? [reservedIDs mutableCopy] : [NSMutableSet set];
+    for (id raw in (NSArray *)rawRules) {
+        if (rules.count >= SLExternalLinkRuleLimit) break;
+        if (![raw isKindOfClass:NSDictionary.class] || !ValidID(raw[@"id"]) || [seen containsObject:raw[@"id"]]) continue;
+        NSString *spaceID = raw[@"spaceID"];
+        if (![spaceID isKindOfClass:NSString.class] || ![validSpaceIDs containsObject:spaceID]) continue;
+        NSString *normalized = SLValidateExternalLinkPattern(raw[@"pattern"], raw[@"mode"], nil);
+        if (!normalized.length) continue;
+        BOOL enabled = ![raw[@"enabled"] isKindOfClass:NSNumber.class] || [raw[@"enabled"] boolValue];
+        [seen addObject:raw[@"id"]];
+        [rules addObject:@{@"id": raw[@"id"], @"enabled": @(enabled), @"mode": raw[@"mode"], @"pattern": normalized, @"spaceID": spaceID}];
+    }
+    return rules;
+}
+NSString *SLMatchExternalLinkSpaceID(NSArray<NSDictionary *> *rules, NSString *url) {
+    if (![rules isKindOfClass:NSArray.class] || !rules.count) return nil;
+    NSString *clean = SLExternalWebURL(url);
+    if (!clean) return nil;
+    NSURLComponents *parts = [NSURLComponents componentsWithString:clean];
+    NSString *scheme = parts.scheme.lowercaseString;
+    NSString *host = parts.host.lowercaseString;
+    if (!scheme.length || !host.length) return nil;
+    if ([host hasSuffix:@"."]) host = [host substringToIndex:host.length - 1];
+    if (!host.length) return nil;
+    BOOL bracketed = [host hasPrefix:@"["] && [host hasSuffix:@"]"];
+    NSString *hostPort = ([host containsString:@":"] && !bracketed) ? [NSString stringWithFormat:@"[%@]", host] : host;
+    if (parts.port) {
+        NSInteger port = parts.port.integerValue;
+        BOOL defaultPort = ([scheme isEqual:@"http"] && port == 80) || ([scheme isEqual:@"https"] && port == 443);
+        if (!defaultPort) hostPort = [NSString stringWithFormat:@"%@:%ld", hostPort, (long)port];
+    }
+    NSString *path = parts.percentEncodedPath;
+    if (!path.length) path = @"/";
+    NSString *hostPath = [hostPort stringByAppendingString:path].lowercaseString;
+    NSString *schemeHostPath = nil;
+    for (id entry in rules) {
+        if (![entry isKindOfClass:NSDictionary.class]) continue;
+        if (![entry[@"enabled"] isKindOfClass:NSNumber.class] || ![entry[@"enabled"] boolValue]) continue;
+        NSString *spaceID = entry[@"spaceID"];
+        NSString *mode = entry[@"mode"];
+        if (![spaceID isKindOfClass:NSString.class] || !spaceID.length) continue;
+        NSString *normalized = SLValidateExternalLinkPattern(entry[@"pattern"], mode, nil);
+        if (!normalized.length) continue;
+        NSString *pat = normalized.lowercaseString;
+        BOOL matched = NO;
+        if ([mode isEqual:@"domain"]) {
+            matched = [host isEqual:pat] || [host hasSuffix:[@"." stringByAppendingString:pat]];
+        } else if ([mode isEqual:@"prefix"]) {
+            if ([pat hasPrefix:@"http://"] || [pat hasPrefix:@"https://"]) {
+                if (!schemeHostPath) schemeHostPath = [NSString stringWithFormat:@"%@://%@", scheme, hostPath];
+                matched = [schemeHostPath hasPrefix:pat];
+            } else {
+                matched = [hostPath hasPrefix:pat];
+            }
+        } else {
+            matched = [hostPath containsString:pat];
+        }
+        if (matched) return spaceID;
+    }
+    return nil;
+}
+NSArray<NSDictionary *> *SLMoveExternalLinkRule(NSArray<NSDictionary *> *rules, NSString *ruleID, NSInteger targetIndex) {
+    if (![rules isKindOfClass:NSArray.class] || !ruleID.length) return nil;
+    NSUInteger sourceIndex = NSNotFound;
+    for (NSUInteger i = 0; i < rules.count; i++) {
+        if ([rules[i] isKindOfClass:NSDictionary.class] && [rules[i][@"id"] isEqual:ruleID]) { sourceIndex = i; break; }
+    }
+    if (sourceIndex == NSNotFound) return nil;
+    NSInteger insertAt = MAX(0, MIN((NSInteger)rules.count, targetIndex));
+    if ((NSInteger)sourceIndex < insertAt) insertAt--;
+    if (insertAt == (NSInteger)sourceIndex) return nil;
+    NSMutableArray<NSDictionary *> *updated = [rules mutableCopy];
+    NSDictionary *moving = updated[sourceIndex];
+    [updated removeObjectAtIndex:sourceIndex];
+    [updated insertObject:moving atIndex:(NSUInteger)insertAt];
+    return updated;
+}
+NSDictionary *SLDefaultSession(void) {
+    NSString *space = SLNewID(), *tab = SLNewID();
+    return @{@"version": @1, @"activeSpace": space, @"sidebarVisible": @YES, @"sidebarWidth":@216, @"adblockEnabled": @YES, @"adblockPausedHosts": @[], @"externalLinkRules": @[], @"devToolsPosition": @"bottom", @"devToolsWidth": @420, @"devToolsHeight": @340,
+      @"spaces": @[@{@"id": space, @"name": @"Development", @"activeTab": tab, @"folders":@[],
+        @"tabs": @[@{@"id": tab, @"title": @"New tab", @"url": @"", @"pinned": @NO}]}]};
 }
 NSDictionary *SLReadSession(NSString *path) {
     NSData *data = [NSData dataWithContentsOfFile:path];
@@ -175,10 +312,12 @@ NSDictionary *SLReadSession(NSString *path) {
     if (![state isKindOfClass:NSDictionary.class] || ![state[@"spaces"] isKindOfClass:NSArray.class]) return SLDefaultSession();
     NSMutableArray *spaces = [NSMutableArray array];
     NSMutableSet *ids = [NSMutableSet set];
+    NSMutableSet *spaceIDs = [NSMutableSet set];
     for (id raw in state[@"spaces"]) {
         if (spaces.count >= 24) break;
         if (![raw isKindOfClass:NSDictionary.class] || !ValidID(raw[@"id"]) || [ids containsObject:raw[@"id"]] || ![raw[@"tabs"] isKindOfClass:NSArray.class]) continue;
         [ids addObject:raw[@"id"]];
+        [spaceIDs addObject:raw[@"id"]];
         NSMutableArray *folders=[NSMutableArray array]; NSMutableSet *folderIDs=[NSMutableSet set];
         if ([raw[@"folders"] isKindOfClass:NSArray.class]) for (id folder in raw[@"folders"]) {
             if (folders.count>=100) break;
@@ -233,7 +372,8 @@ NSDictionary *SLReadSession(NSString *path) {
         if (hosts.count>=1000) break;
         if ([host isKindOfClass:NSString.class] && [host length]<254 && [host length]>0 && [[NSURLComponents componentsWithString:[@"https://" stringByAppendingString:host]].host.lowercaseString isEqual:host]) [hosts addObject:host];
     }
-    return @{@"version":@1, @"spaces":spaces, @"activeSpace":active, @"sidebarVisible":@(sidebar), @"sidebarWidth":@(SLSidebarWidth(state[@"sidebarWidth"])), @"adblockEnabled":@(shield), @"adblockPausedHosts":hosts, @"devToolsPosition":position, @"devToolsWidth":@(SLDevToolsWidth(state[@"devToolsWidth"])), @"devToolsHeight":@(SLDevToolsHeight(state[@"devToolsHeight"]))};
+    NSArray *externalLinkRules = SLSanitizeExternalLinkRules(state[@"externalLinkRules"], spaceIDs, ids);
+    return @{@"version":@1, @"spaces":spaces, @"activeSpace":active, @"sidebarVisible":@(sidebar), @"sidebarWidth":@(SLSidebarWidth(state[@"sidebarWidth"])), @"adblockEnabled":@(shield), @"adblockPausedHosts":hosts, @"externalLinkRules":externalLinkRules, @"devToolsPosition":position, @"devToolsWidth":@(SLDevToolsWidth(state[@"devToolsWidth"])), @"devToolsHeight":@(SLDevToolsHeight(state[@"devToolsHeight"]))};
 }
 BOOL SLWriteSession(NSDictionary *state, NSString *path, NSError **error) {
     if (![[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:error]) return NO;

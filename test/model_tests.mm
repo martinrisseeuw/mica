@@ -167,6 +167,98 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert([SLNextTabAfterClose(@[@"a",@"c",@"b"],@[@"a",@"b"],@"b") isEqual:@"a"]);
     assert([SLNextTabAfterClose(@[@"x",@"y"],@[@"a",@"b"],@"a") isEqual:@"b"]);
     assert(SLNextTabAfterClose(@[@"a"],@[@"a"],@"a")==nil);
+    // External link rule validation, matching, reordering, and persistence.
+    NSString *ruleErr=nil;
+    assert([SLValidateExternalLinkPattern(@"  DPG-Media  ",@"contains",&ruleErr) isEqual:@"DPG-Media"] && ruleErr==nil);
+    assert([SLValidateExternalLinkPattern(@"HTTPS://DPGMedia.nl/",@"domain",&ruleErr) isEqual:@"dpgmedia.nl"] && ruleErr==nil);
+    assert([SLValidateExternalLinkPattern(@"http://sub.dpgmedia.nl.",@"domain",&ruleErr) isEqual:@"sub.dpgmedia.nl"] && ruleErr==nil);
+    assert([SLValidateExternalLinkPattern(@"  github.com/DPG-Media ",@"prefix",&ruleErr) isEqual:@"github.com/DPG-Media"] && ruleErr==nil);
+    assert([SLValidateExternalLinkPattern(@"https://github.com/DPG-Media",@"prefix",&ruleErr) isEqual:@"https://github.com/DPG-Media"] && ruleErr==nil);
+    NSString *longPattern=[@"a" stringByPaddingToLength:513 withString:@"a" startingAtIndex:0];
+    for (NSArray *bad in @[
+        @[@"",@"contains"],@[@"   ",@"contains"],@[NSNull.null,@"contains"],@[@"a\nb",@"contains"],
+        @[@"a b",@"contains"],@[@"dpg?x=1",@"contains"],@[@"dpg#top",@"contains"],@[longPattern,@"contains"],
+        @[@"dpg",@"regex"],@[@"dpg",@""],@[@"*.dpgmedia.nl",@"domain"],@[@"github.com/DPG-Media",@"domain"],
+        @[@"user@dpgmedia.nl",@"domain"],@[@"dpgmedia.nl:8080",@"domain"],@[@"ftp://dpgmedia.nl",@"domain"],
+        @[@".dpgmedia.nl",@"domain"],@[@"dpg..media.nl",@"domain"],@[@"dpg%20media.nl",@"domain"],
+        @[@"bad!host.nl",@"domain"],@[@"https://",@"domain"],@[@"https://",@"prefix"],@[@"http://",@"prefix"],
+        @[@"a b",@"prefix"],@[@"github.com/DPG?tab=1",@"prefix"]
+    ]) {
+        id value=bad[0]==NSNull.null?nil:bad[0];
+        ruleErr=nil;
+        assert(SLValidateExternalLinkPattern(value,bad[1],&ruleErr)==nil && ruleErr.length>0);
+    }
+    NSString *spDPG=SLNewID(), *spPersonal=SLNewID(), *spOther=SLNewID();
+    NSDictionary *rOverride=@{@"id":@"r1",@"enabled":@YES,@"mode":@"prefix",@"pattern":@"https://github.com/DPG-Media/public",@"spaceID":spPersonal};
+    NSDictionary *rPrefix=@{@"id":@"r2",@"enabled":@YES,@"mode":@"prefix",@"pattern":@"github.com/DPG-Media/",@"spaceID":spDPG};
+    NSDictionary *rDomain=@{@"id":@"r3",@"enabled":@YES,@"mode":@"domain",@"pattern":@"dpgmedia.nl",@"spaceID":spDPG};
+    NSDictionary *rContains=@{@"id":@"r4",@"enabled":@YES,@"mode":@"contains",@"pattern":@"DPG-Media",@"spaceID":spDPG};
+    NSDictionary *rDisabled=@{@"id":@"r5",@"enabled":@NO,@"mode":@"domain",@"pattern":@"example.com",@"spaceID":spOther};
+    NSDictionary *rLocal=@{@"id":@"r6",@"enabled":@YES,@"mode":@"contains",@"pattern":@"localhost:3000",@"spaceID":spOther};
+    NSDictionary *rDefaultPort=@{@"id":@"r7",@"enabled":@YES,@"mode":@"contains",@"pattern":@"example.org:443",@"spaceID":spOther};
+    NSDictionary *rIPv6=@{@"id":@"r8",@"enabled":@YES,@"mode":@"prefix",@"pattern":@"[::1]:8080/dpg",@"spaceID":spDPG};
+    NSDictionary *rBareSlash=@{@"id":@"r9",@"enabled":@YES,@"mode":@"prefix",@"pattern":@"bare.example/",@"spaceID":spOther};
+    NSArray *matchRules=@[rOverride,rPrefix,rDomain,rContains,rDisabled,rLocal,rDefaultPort,rIPv6,rBareSlash];
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"https://github.com/dpg-media/public/issues") isEqual:spPersonal]);
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"http://github.com/DPG-Media/public/issues") isEqual:spDPG]); // scheme mismatch skips rOverride
+    assert([SLMatchExternalLinkSpaceID(@[rPrefix],@"https://github.com/DPG-Media/web") isEqual:spDPG]);
+    assert(SLMatchExternalLinkSpaceID(@[rPrefix],@"https://github.com/DPG-Media%2Ffake")==nil); // encoded slash preserved
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"https://dpgmedia.nl") isEqual:spDPG]);
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"https://AUTH.DPGMEDIA.NL./login") isEqual:spDPG]);
+    assert(SLMatchExternalLinkSpaceID(@[rDomain],@"https://notdpgmedia.nl")==nil);
+    assert(SLMatchExternalLinkSpaceID(@[rDomain],@"https://dpgmedia.nl.evil.com")==nil);
+    assert(SLMatchExternalLinkSpaceID(@[rDomain],@"https://evil.com/dpgmedia.nl")==nil);
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"https://intranet.test/dpg-media/docs") isEqual:spDPG]);
+    assert(SLMatchExternalLinkSpaceID(matchRules,@"https://DPG-Media@evil.com/home")==nil);
+    assert(SLMatchExternalLinkSpaceID(matchRules,@"https://google.com/search?q=DPG-Media")==nil);
+    assert(SLMatchExternalLinkSpaceID(matchRules,@"https://evil.com/#DPG-Media")==nil);
+    assert(SLMatchExternalLinkSpaceID(matchRules,@"javascript:alert('DPG-Media')")==nil);
+    assert(SLMatchExternalLinkSpaceID(matchRules,@"file:///tmp/DPG-Media")==nil);
+    assert(SLMatchExternalLinkSpaceID(matchRules,@"https://example.com/")==nil); // disabled
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"http://localhost:3000/app") isEqual:spOther]);
+    assert(SLMatchExternalLinkSpaceID(matchRules,@"http://localhost:80/app")==nil);
+    assert(SLMatchExternalLinkSpaceID(matchRules,@"https://example.org:443/app")==nil); // default port omitted
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"http://[::1]:8080/DPG/home") isEqual:spDPG]);
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"https://bare.example") isEqual:spOther]);
+    assert([SLMatchExternalLinkSpaceID(matchRules,@"https://bare.example/") isEqual:spOther]);
+    // Reordering helper.
+    NSArray *abc=@[@{@"id":@"a"},@{@"id":@"b"},@{@"id":@"c"}];
+    assert(SLMoveExternalLinkRule(abc,@"a",0)==nil && SLMoveExternalLinkRule(abc,@"a",1)==nil);
+    assert(SLMoveExternalLinkRule(abc,@"c",2)==nil && SLMoveExternalLinkRule(abc,@"c",3)==nil);
+    assert(SLMoveExternalLinkRule(abc,@"missing",0)==nil);
+    assert([[SLMoveExternalLinkRule(abc,@"a",2) valueForKey:@"id"] isEqual:(@[@"b",@"a",@"c"])]);
+    assert([[SLMoveExternalLinkRule(abc,@"a",3) valueForKey:@"id"] isEqual:(@[@"b",@"c",@"a"])]);
+    assert([[SLMoveExternalLinkRule(abc,@"c",0) valueForKey:@"id"] isEqual:(@[@"c",@"a",@"b"])]);
+    assert([[SLMoveExternalLinkRule(abc,@"c",1) valueForKey:@"id"] isEqual:(@[@"a",@"c",@"b"])]);
+    // Persistence and sanitization in SLReadSession.
+    NSMutableDictionary *ruleSession=[initial mutableCopy];
+    NSString *validSpaceID=ruleSession[@"spaces"][0][@"id"];
+    NSString *tabID=ruleSession[@"spaces"][0][@"tabs"][0][@"id"];
+    NSString *keepID1=SLNewID(), *keepID2=SLNewID();
+    ruleSession[@"externalLinkRules"]=@[
+        @{@"id":keepID1,@"enabled":@YES,@"mode":@"contains",@"pattern":@" DPG-Media ",@"spaceID":validSpaceID},
+        @{@"id":keepID1,@"enabled":@YES,@"mode":@"contains",@"pattern":@"dup",@"spaceID":validSpaceID},
+        @{@"id":validSpaceID,@"enabled":@YES,@"mode":@"contains",@"pattern":@"collides",@"spaceID":validSpaceID},
+        @{@"id":SLNewID(),@"enabled":@YES,@"mode":@"contains",@"pattern":@"tab-target",@"spaceID":tabID},
+        @{@"id":SLNewID(),@"enabled":@YES,@"mode":@"contains",@"pattern":@"orphan",@"spaceID":SLNewID()},
+        @{@"id":@"not-a-uuid",@"enabled":@YES,@"mode":@"contains",@"pattern":@"bad-id",@"spaceID":validSpaceID},
+        @{@"id":SLNewID(),@"enabled":@YES,@"mode":@"regex",@"pattern":@"bad-mode",@"spaceID":validSpaceID},
+        @{@"id":SLNewID(),@"enabled":@YES,@"mode":@"contains",@"pattern":@"bad?query",@"spaceID":validSpaceID},
+        @{@"id":keepID2,@"mode":@"domain",@"pattern":@"HTTPS://DPGMedia.nl/",@"spaceID":validSpaceID}
+    ];
+    assert(SLWriteSession(ruleSession,path,nil));
+    NSArray *loadedRules=SLReadSession(path)[@"externalLinkRules"];
+    assert(loadedRules.count==2);
+    assert([loadedRules[0][@"id"] isEqual:keepID1] && [loadedRules[0][@"pattern"] isEqual:@"DPG-Media"] && [loadedRules[0][@"enabled"] boolValue]);
+    assert([loadedRules[1][@"id"] isEqual:keepID2] && [loadedRules[1][@"pattern"] isEqual:@"dpgmedia.nl"] && [loadedRules[1][@"enabled"] boolValue]);
+    NSMutableArray *manyRules=[NSMutableArray array];
+    for (NSUInteger i=0;i<SLExternalLinkRuleLimit+25;i++) [manyRules addObject:@{@"id":SLNewID(),@"enabled":@NO,@"mode":@"contains",@"pattern":[NSString stringWithFormat:@"rule-%lu",(unsigned long)i],@"spaceID":validSpaceID}];
+    ruleSession[@"externalLinkRules"]=manyRules;
+    assert(SLWriteSession(ruleSession,path,nil));
+    assert([SLReadSession(path)[@"externalLinkRules"] count]==SLExternalLinkRuleLimit);
+    [ruleSession removeObjectForKey:@"externalLinkRules"];
+    assert(SLWriteSession(ruleSession,path,nil));
+    assert([SLReadSession(path)[@"externalLinkRules"] isEqual:@[]]);
     [@"broken json" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
     assert([SLReadSession(path)[@"spaces"] count]==1);
     NSDictionary *malformed=@{@"spaces":@[@{@"id":@"../../escape",@"tabs":@[]}]};

@@ -24,3 +24,12 @@ double SLDevToolsSplit(double preferred, double available, BOOL sideDock, double
 NSString *SLSanitizePinName(id value);
 NSArray<NSString *> *SLReorderPinnedTabIDs(NSArray<NSDictionary *> *tabs, NSString *tabID, NSString *targetFolderID, NSInteger targetIndex);
 NSString *SLNextTabAfterClose(NSArray<NSString *> *recentIDs, NSArray<NSString *> *eligibleIDs, NSString *closingID);
+static const NSUInteger SLExternalLinkRuleLimit = 200;
+// Validates and normalizes an external link rule pattern for mode ("contains", "domain", or "prefix").
+NSString *SLValidateExternalLinkPattern(id pattern, id mode, NSString *__autoreleasing *errorOut);
+// Filters and normalizes external link rules against valid space IDs and optional reserved UUIDs.
+NSArray<NSDictionary *> *SLSanitizeExternalLinkRules(id rawRules, NSSet<NSString *> *validSpaceIDs, NSSet<NSString *> *reservedIDs);
+// Returns the first enabled matching rule's spaceID for an external http/https URL, or nil.
+NSString *SLMatchExternalLinkSpaceID(NSArray<NSDictionary *> *rules, NSString *url);
+// Moves ruleID to insertion slot targetIndex (0..rules.count, pre-removal); returns nil if invalid or unchanged.
+NSArray<NSDictionary *> *SLMoveExternalLinkRule(NSArray<NSDictionary *> *rules, NSString *ruleID, NSInteger targetIndex);

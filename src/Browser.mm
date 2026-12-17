@@ -10,6 +10,7 @@
 #import "StartPage.h"
 #import "ExtensionPanel.h"
 #import "ExtensionImportPanel.h"
+#import "SettingsWindow.h"
 #import "ExtensionImport.h"
 #include "ExtensionImportBridge.h"
 #include "ChromeExtensions.h"
@@ -260,6 +261,8 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 @property BOOL toolsResizeMoved;
 @property BOOL adblockEnabled;
 @property NSMutableArray<NSString *> *pausedHosts;
+@property SLSettingsWindow *settingsWindow;
+@property NSMutableArray<NSDictionary *> *externalLinkRules;
 @property NSPopUpButton *spacePicker;
 @property NSButton *spaceActionsButton;
 @property NSScrollView *tabScroll;
@@ -308,6 +311,8 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 @property NSString *smokeExternalOriginalID;
 @property NSString *pendingExtensionMenuSpaceID;
 - (void)refresh;
+- (void)syncSettingsWindow;
+- (void)showSettings:(id)sender;
 - (void)hideAddressEditor;
 - (void)positionAddressEditor;
 - (void)setSidebarWidth:(CGFloat)width;
@@ -672,6 +677,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         _sidebarReveal=_sidebarVisible?1:0;
         _toolsPosition=state[@"devToolsPosition"]; _toolsWidth=SLDevToolsWidth(state[@"devToolsWidth"]); _toolsHeight=SLDevToolsHeight(state[@"devToolsHeight"]); _adblockEnabled=[state[@"adblockEnabled"] boolValue];
         _pausedHosts=[state[@"adblockPausedHosts"] mutableCopy];
+        _externalLinkRules=[state[@"externalLinkRules"] mutableCopy];
         SLShieldLoad([NSBundle.mainBundle pathForResource:@"shield-rules" ofType:@"json"]);
         SLShieldConfigure(_adblockEnabled,_pausedHosts);
         for (NSDictionary *raw in state[@"spaces"]) {
@@ -966,6 +972,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (!_activeTab.url.length || _activeTab.error || !_activeTab->browser) [self showHome];
     else { [_home removeFromSuperview]; _home=nil; }
     [self layout];
+    [self syncSettingsWindow];
     [_saveTimer invalidate]; _saveTimer=[NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(save) userInfo:nil repeats:NO];
 }
 - (NSMenu *)tabMenu:(SLTab *)tab {
@@ -1123,7 +1130,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 - (void)closeTabButton:(NSButton *)sender { SLTab *tab=[self tabWithID:sender.identifier]; [self closeTab:tab sleep:tab.pinned]; }
 - (void)newTab:(id)sender { [self addTabURL:@""]; }
 - (BOOL)handleChromeCommand:(int)command tab:(SLTab *)tab {
-    NSDictionary *actions=@{@"IDC_NEW_TAB":@"newTab:",@"IDC_NEW_WINDOW":@"newTab:",@"IDC_CLOSE_TAB":@"closeActiveTab:",@"IDC_CLOSE_WINDOW":@"closeActiveTab:",@"IDC_RESTORE_TAB":@"reopenTab:",@"IDC_FOCUS_LOCATION":@"focusAddress:",@"IDC_FOCUS_SEARCH":@"focusAddress:",@"IDC_FIND":@"find:",@"IDC_FIND_NEXT":@"findNext:",@"IDC_FIND_PREVIOUS":@"findPrevious:",@"IDC_SELECT_NEXT_TAB":@"nextTab:",@"IDC_SELECT_PREVIOUS_TAB":@"previousTab:",@"IDC_DEV_TOOLS":@"devTools:",@"IDC_DEV_TOOLS_CONSOLE":@"devTools:",@"IDC_DEV_TOOLS_INSPECT":@"devTools:",@"IDC_MANAGE_EXTENSIONS":@"manageChromeExtensions:"};
+    NSDictionary *actions=@{@"IDC_NEW_TAB":@"newTab:",@"IDC_NEW_WINDOW":@"newTab:",@"IDC_CLOSE_TAB":@"closeActiveTab:",@"IDC_CLOSE_WINDOW":@"closeActiveTab:",@"IDC_RESTORE_TAB":@"reopenTab:",@"IDC_FOCUS_LOCATION":@"focusAddress:",@"IDC_FOCUS_SEARCH":@"focusAddress:",@"IDC_FIND":@"find:",@"IDC_FIND_NEXT":@"findNext:",@"IDC_FIND_PREVIOUS":@"findPrevious:",@"IDC_SELECT_NEXT_TAB":@"nextTab:",@"IDC_SELECT_PREVIOUS_TAB":@"previousTab:",@"IDC_DEV_TOOLS":@"devTools:",@"IDC_DEV_TOOLS_CONSOLE":@"devTools:",@"IDC_DEV_TOOLS_INSPECT":@"devTools:",@"IDC_MANAGE_EXTENSIONS":@"manageChromeExtensions:",@"IDC_OPTIONS":@"showSettings:"};
     for (NSString *name in actions) if (command==cef_id_for_command_id_name(name.UTF8String)) {
         SEL action=NSSelectorFromString(actions[name]); __weak SLController *owner=self;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1166,6 +1173,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 - (void)sleepFromMenu:(NSMenuItem *)sender { [self closeTab:[self tabWithID:sender.representedObject] sleep:YES]; }
 - (void)closeFromMenu:(NSMenuItem *)sender { [self closeTab:[self tabWithID:sender.representedObject] sleep:NO]; }
 - (void)closeActiveTab:(id)sender {
+    if (_settingsWindow && _settingsWindow.window==NSApp.keyWindow) { [_settingsWindow.window performClose:sender]; return; }
     for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.toolsWindow && tab.toolsWindow==NSApp.keyWindow) { [self closeTools:tab]; return; }
     [self closeTab:_activeTab sleep:_activeTab.pinned];
 }
@@ -1307,7 +1315,11 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (![self canRemoveSpace:_activeSpace]) return;
     SLSpace *space=_activeSpace; NSAlert *alert=[NSAlert new];
     alert.messageText=[NSString stringWithFormat:@"Delete “%@”?",space.name];
-    alert.informativeText=@"This closes its tabs and removes the space from Dora. Unsaved page changes will be lost. Its website data, extensions, and a recovery copy of its tabs stay on this Mac.";
+    NSUInteger ruleCount=0;
+    for (NSDictionary *rule in _externalLinkRules) if ([rule[@"spaceID"] isEqual:space.uid]) ruleCount++;
+    NSString *detail=@"This closes its tabs and removes the space from Dora. Unsaved page changes will be lost. Its website data, extensions, and a recovery copy of its tabs stay on this Mac.";
+    if (ruleCount) detail=[detail stringByAppendingFormat:@" %lu link %@ pointing to this space will also be removed.",(unsigned long)ruleCount,ruleCount==1?@"rule":@"rules"];
+    alert.informativeText=detail;
     [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Delete Space"];
     [alert beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
         if (response==NSAlertSecondButtonReturn) [self removeConfirmedSpace:space];
@@ -1320,11 +1332,23 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     NSString *path=[_profile stringByAppendingPathComponent:@"removed-spaces.json"];
     NSData *previous=[NSData dataWithContentsOfFile:path]; id raw=previous?[NSJSONSerialization JSONObjectWithData:previous options:NSJSONReadingMutableContainers error:nil]:nil;
     NSMutableArray *archive=[raw isKindOfClass:NSMutableArray.class]?raw:[NSMutableArray array];
-    for (NSDictionary *entry in [self snapshot][@"spaces"]) if ([entry[@"id"] isEqual:space.uid]) [archive addObject:entry];
+    NSMutableArray *removedRules=[NSMutableArray array];
+    for (NSDictionary *rule in _externalLinkRules) if ([rule[@"spaceID"] isEqual:space.uid]) [removedRules addObject:rule];
+    for (NSDictionary *entry in [self snapshot][@"spaces"]) if ([entry[@"id"] isEqual:space.uid]) {
+        if (removedRules.count) {
+            NSMutableDictionary *copy=[entry mutableCopy]; copy[@"externalLinkRules"]=removedRules;
+            [archive addObject:copy];
+        } else [archive addObject:entry];
+    }
     NSData *data=[NSJSONSerialization dataWithJSONObject:archive options:NSJSONWritingPrettyPrinted error:nil];
     if (![data writeToFile:path options:NSDataWritingAtomic error:nil]) { _status.stringValue=@"Couldn’t save a recovery copy. Space was kept."; return; }
     [NSFileManager.defaultManager setAttributes:@{NSFilePosixPermissions:@0600} ofItemAtPath:path error:nil];
     space.removing=YES;
+    if (removedRules.count) {
+        NSMutableArray *kept=[NSMutableArray array];
+        for (NSDictionary *rule in _externalLinkRules) if (![rule[@"spaceID"] isEqual:space.uid]) [kept addObject:rule];
+        _externalLinkRules=kept;
+    }
     if (_activeSpace==space) [self activateSpace:next];
     for (SLTab *pending in _chromeWindows.copy) if (pending->browser && space->context && space->context->IsSame(pending->browser->GetHost()->GetRequestContext())) {
         pending.closing=YES; pending->browser->GetHost()->CloseBrowser(true);
@@ -1334,7 +1358,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         if (tab->browser) tab->browser->GetHost()->CloseBrowser(true);
         else if (!tab.creating) { [self tabReadyToClose:tab]; [self tabClosed:tab]; }
     }
-    [self save]; [self finishSpaceRemoval];
+    [self save]; [self finishSpaceRemoval]; [self syncSettingsWindow];
 }
 - (void)finishSpaceRemoval {
     BOOL changed=NO;
@@ -1468,6 +1492,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         item.title=isDefault?@"Dora Is Your Default Browser":@"Make Dora Default Browser…";
         return !isDefault && !_settingDefaultBrowser && !_quitting;
     }
+    if (item.action==@selector(showSettings:)) return !_quitting;
     if (item.action==@selector(removeSpace:)) return [self canRemoveSpace:_activeSpace];
     if (item.action==@selector(addSpace:)) return !_quitting && _spaces.count<24;
     if (item.action==@selector(performSpaceAction:)) {
@@ -1793,9 +1818,11 @@ scrollWindow(window,document);
 }
 - (NSDictionary *)snapshot {
     NSMutableArray *spaces=[NSMutableArray array];
+    NSMutableSet *activeSpaceIDs=[NSMutableSet set];
     for (SLSpace *space in _spaces) {
         NSMutableArray *tabs=[NSMutableArray array];
         if (space.removing) continue;
+        [activeSpaceIDs addObject:space.uid];
         for (SLTab *tab in space.tabs) {
             if (tab.importingSettings) continue;
             NSMutableDictionary *entry=[@{@"id":tab.uid,@"url":tab.url,@"title":tab.title,@"pinned":@(tab.pinned)} mutableCopy];
@@ -1804,7 +1831,9 @@ scrollWindow(window,document);
         }
         [spaces addObject:@{@"id":space.uid,@"name":space.name,@"activeTab":space.activeID ?: @"",@"tabs":tabs,@"folders":space.folders}];
     }
-    return @{@"version":@1,@"activeSpace":_activeSpace.uid,@"spaces":spaces,@"sidebarVisible":@(_sidebarVisible),@"sidebarWidth":@(_sidebarWidth),@"adblockEnabled":@(_adblockEnabled),@"adblockPausedHosts":_pausedHosts,@"devToolsPosition":_toolsPosition,@"devToolsWidth":@(_toolsWidth),@"devToolsHeight":@(_toolsHeight)};
+    NSMutableArray *rules=[NSMutableArray array];
+    for (NSDictionary *rule in _externalLinkRules) if ([activeSpaceIDs containsObject:rule[@"spaceID"]]) [rules addObject:rule];
+    return @{@"version":@1,@"activeSpace":_activeSpace.uid,@"spaces":spaces,@"sidebarVisible":@(_sidebarVisible),@"sidebarWidth":@(_sidebarWidth),@"adblockEnabled":@(_adblockEnabled),@"adblockPausedHosts":_pausedHosts,@"externalLinkRules":rules,@"devToolsPosition":_toolsPosition,@"devToolsWidth":@(_toolsWidth),@"devToolsHeight":@(_toolsHeight)};
 }
 - (void)save {
     [_saveTimer invalidate]; _saveTimer=nil;
@@ -1828,6 +1857,7 @@ scrollWindow(window,document);
     [self hideSuggestions];
     if (_smokePath.length) fprintf(stderr,"smoke: requestQuit at step %ld\n",(long)_smokeStep);
     if (_quitting) return;
+    [_settingsWindow commitEdits];
     [self save]; _quitting=YES;
     // Dismiss Chrome-owned toolbar bubbles before closing their browser hosts.
     [_window makeKeyAndOrderFront:nil];
@@ -1848,12 +1878,45 @@ scrollWindow(window,document);
     if (_closingTabs.count || _devToolsCount || _chromeWindows.count || _chromeCreating) return;
     for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab->chrome && tab->chrome->HasWindow()) return;
     for (SLSpace *space in _spaces) { space->extensionSettingsWatch=nullptr; space->extensionPinsWatch=nullptr; space->context=nullptr; }
+    [_settingsWindow.window orderOut:nil];
     [_window orderOut:nil];
     if (!_quitScheduled) {
         _quitScheduled=YES;
         // Let the final OnBeforeClose callback release its CEF references first.
         CefPostTask(TID_UI,new QuitMessageLoop());
     }
+}
+- (NSArray<NSDictionary *> *)spaceSummaries {
+    NSMutableArray<NSDictionary *> *items=[NSMutableArray array];
+    for (SLSpace *space in _spaces) if (!space.removing) [items addObject:@{@"id":space.uid,@"name":space.name ?: @"Space"}];
+    return items;
+}
+- (void)syncSettingsWindow {
+    if (_settingsWindow) [_settingsWindow updateSpaces:[self spaceSummaries] activeSpaceID:_activeSpace.uid rules:_externalLinkRules];
+}
+- (void)showSettings:(id)sender {
+    if (_quitting) return;
+    [self hideAddressEditor]; [self hideExtensionMenu]; [self hideSuggestions];
+    if (!_settingsWindow) {
+        __weak SLController *owner=self;
+        _settingsWindow=[[SLSettingsWindow alloc] initWithAutosaveEnabled:!_testMode onChange:^(NSArray<NSDictionary *> *rules) {
+            SLController *controller=owner; if (!controller || controller.quitting) return;
+            NSMutableSet<NSString *> *spaceIDs=[NSMutableSet set];
+            NSMutableSet<NSString *> *reserved=[NSMutableSet set];
+            for (SLSpace *space in controller.spaces) if (!space.removing) {
+                [spaceIDs addObject:space.uid]; [reserved addObject:space.uid];
+                for (NSDictionary *folder in space.folders) if (folder[@"id"]) [reserved addObject:folder[@"id"]];
+                for (SLTab *tab in space.tabs) if (tab.uid) [reserved addObject:tab.uid];
+            }
+            controller.externalLinkRules=[SLSanitizeExternalLinkRules(rules,spaceIDs,reserved) mutableCopy];
+            [controller save];
+            [controller syncSettingsWindow];
+        }];
+    }
+    [self syncSettingsWindow];
+    [_settingsWindow showWindow:sender];
+    [_settingsWindow.window makeKeyAndOrderFront:sender];
+    [NSApp activateIgnoringOtherApps:YES];
 }
 - (NSMenuItem *)menuItem:(NSString *)title action:(SEL)action key:(NSString *)key flags:(NSEventModifierFlags)flags menu:(NSMenu *)menu {
     NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:key]; item.target=self; item.keyEquivalentModifierMask=flags; [menu addItem:item]; return item;
@@ -1864,6 +1927,9 @@ scrollWindow(window,document);
     NSEventModifierFlags cmd=NSEventModifierFlagCommand, shift=cmd|NSEventModifierFlagShift, alt=cmd|NSEventModifierFlagOption;
     NSMenu *app=submenu(@"Dora");
     NSMenuItem *about=[self menuItem:@"About Dora" action:@selector(orderFrontStandardAboutPanel:) key:@"" flags:0 menu:app]; about.target=NSApp;
+    [app addItem:NSMenuItem.separatorItem];
+    [self menuItem:@"Settings…" action:@selector(showSettings:) key:@"," flags:cmd menu:app];
+    [app addItem:NSMenuItem.separatorItem];
     NSMenuItem *updates=[self menuItem:@"Check for Updates…" action:@selector(checkForUpdates:) key:@"" flags:0 menu:app]; updates.target=_updates;
     NSMenuItem *automatic=[self menuItem:@"Automatically Keep Dora Up to Date" action:@selector(toggleAutomaticUpdates:) key:@"" flags:0 menu:app]; automatic.target=_updates;
     [app addItem:NSMenuItem.separatorItem];
@@ -2120,6 +2186,7 @@ scrollWindow(window,document);
         for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.pinned && (space.folders.count!=1 || ![tab.folderID isEqual:space.folders.firstObject[@"id"]] || !tab.pinURL.length || ![tab.pinName isEqual:@"Docs & Notes"])) { [self smokeFinish:@"Pinned folder, custom name, or saved URL did not survive restart"]; return; }
         [_smokeChecks addObject:@"Saved pin URL, custom name, and folder membership survive restart without reopening the pin"];
         if (!_adblockEnabled || ![_pausedHosts containsObject:@"example.com"]) { [self smokeFinish:@"Shield preferences were not restored"]; return; }
+        if (_externalLinkRules.count!=1 || ![_externalLinkRules[0][@"pattern"] isEqual:@"DPG-Media"] || ![_externalLinkRules[0][@"mode"] isEqual:@"contains"] || ![_externalLinkRules[0][@"enabled"] boolValue] || ![_externalLinkRules[0][@"spaceID"] isEqual:_spaces[1].uid]) { [self smokeFinish:@"External link rules did not survive restart"]; return; }
         if (![_toolsPosition isEqual:@"right"]) { [self smokeFinish:@"DevTools position did not persist"]; return; }
         if (_toolsWidth!=580 || _toolsHeight!=280) { [self smokeFinish:@"Resized DevTools dimensions did not survive restart"]; return; }
         if (_sidebarWidth!=320 || NSMinX(_viewportContainer.frame)!=320) { [self smokeFinish:@"Resized sidebar width did not survive restart"]; return; }
@@ -2131,6 +2198,7 @@ scrollWindow(window,document);
         [_smokeChecks addObject:@"Spaces, pin, and active tab restored after restart"];
         [_smokeChecks addObject:@"Inactive restored tabs remain unloaded"];
         [_smokeChecks addObject:@"Space cookies persist across a clean restart"];
+        [_smokeChecks addObject:@"External link rules survive restart"];
         [self smokeFinish:nil]; return;
     }
     if ([NSProcessInfo.processInfo.environment[@"SEARCHLIGHT_EXTENSION_PROBE"] isEqual:@"1"]) { [self extensionProbeTick]; return; }
@@ -2609,15 +2677,26 @@ scrollWindow(window,document);
             break;
         case 42:
             if (_activeTab.loading || !_activeTab->browser) return;
-            _smokeSpaceID=_activeSpace.uid; _smokeSpaceMenu=[self spaceMenu]; [_smokeSpaceMenu update];
+            _smokeSpaceID=_activeSpace.uid;
+            [_externalLinkRules addObject:@{@"id":SLNewID(),@"enabled":@YES,@"mode":@"contains",@"pattern":@"removal-only",@"spaceID":_smokeSpaceID}];
+            _smokeSpaceMenu=[self spaceMenu]; [_smokeSpaceMenu update];
             if (!_smokeSpaceMenu.itemArray.lastObject.enabled) { [self smokeFinish:@"Space menu incorrectly disables deletion with multiple spaces"]; return; }
             [_smokeSpaceMenu performActionForItemAtIndex:_smokeSpaceMenu.numberOfItems-1];
             if (!_window.attachedSheet || _spaces.count!=3) { [self smokeFinish:@"Delete Space bypassed its confirmation"]; return; }
+            {
+                BOOL mentionsRule=NO;
+                NSMutableArray<NSView *> *queue=[NSMutableArray arrayWithObject:_window.attachedSheet.contentView];
+                for (NSUInteger i=0;i<queue.count;i++) {
+                    NSView *view=queue[i]; [queue addObjectsFromArray:view.subviews];
+                    if ([view isKindOfClass:NSTextField.class] && [((NSTextField *)view).stringValue containsString:@"1 link rule pointing to this space will also be removed."]) { mentionsRule=YES; break; }
+                }
+                if (!mentionsRule) { [self smokeFinish:@"Delete Space confirmation did not mention the removed link rule count"]; return; }
+            }
             [_window endSheet:_window.attachedSheet returnCode:NSAlertFirstButtonReturn];
             _smokeStep=44; break;
         case 44:
             if (_window.attachedSheet) return;
-            if (_spaces.count!=3 || ![self spaceWithID:_smokeSpaceID]) { [self smokeFinish:@"Cancel deleted the space"]; return; }
+            if (_spaces.count!=3 || ![self spaceWithID:_smokeSpaceID] || _externalLinkRules.count!=1) { [self smokeFinish:@"Cancel deleted the space or its link rule"]; return; }
             [_smokeChecks addObject:@"Cancelling Delete Space keeps its tabs and space intact"];
             [self activateSpace:_spaces.firstObject];
             [_smokeSpaceMenu performActionForItemAtIndex:_smokeSpaceMenu.numberOfItems-1];
@@ -2628,9 +2707,10 @@ scrollWindow(window,document);
             if (_spaces.count!=2 || _closingTabs.count) return;
             NSData *archive=[NSData dataWithContentsOfFile:[_profile stringByAppendingPathComponent:@"removed-spaces.json"]];
             NSArray *removed=archive?[NSJSONSerialization JSONObjectWithData:archive options:0 error:nil]:nil;
-            if (![removed.lastObject[@"name"] isEqual:@"Removal fixture"] || ![_activeTab.title isEqual:@"Cookie present"]) { [self smokeFinish:@"Space removal lost recovery data or affected the remaining space"]; return; }
-            [_smokeChecks addObject:@"Space removal closes its pages, preserves recovery data, and keeps the other spaces intact"];
-            [_smokeChecks addObject:@"Delete Space from the sidebar menu confirms and deletes its original target"];
+            NSArray *archivedRules=removed.lastObject[@"externalLinkRules"];
+            if (![removed.lastObject[@"name"] isEqual:@"Removal fixture"] || ![_activeTab.title isEqual:@"Cookie present"] || _externalLinkRules.count!=0 || archivedRules.count!=1 || ![archivedRules[0][@"pattern"] isEqual:@"removal-only"]) { [self smokeFinish:@"Space removal lost recovery data, failed to prune/archive link rules, or affected the remaining space"]; return; }
+            [_smokeChecks addObject:@"Space removal closes its pages, preserves recovery data and removed link rules, and keeps the other spaces intact"];
+            [_smokeChecks addObject:@"Delete Space from the sidebar menu confirms (including link rule count) and deletes its original target"];
             NSUInteger count=_activeSpace.tabs.count; _smokeExternalOriginalID=_activeTab.uid;
             [self openExternalURLArguments:@[@"javascript:alert(1)",@"file:///etc/passwd",@"chrome://extensions/"]];
             if (_activeSpace.tabs.count!=count) { [self smokeFinish:@"External URL routing accepted a privileged or non-web URL"]; return; }
@@ -2647,7 +2727,101 @@ scrollWindow(window,document);
             [self closeActiveTab:nil];
             [self selectTab:[self tabWithID:_smokeExternalOriginalID]];
             [_smokeChecks addObject:@"External web links open in Mica tabs; internal, file and script URLs are rejected"];
+            {
+                if (cef_id_for_command_id_name("IDC_OPTIONS")<=0) { [self smokeFinish:@"CEF IDC_OPTIONS command ID is unavailable"]; return; }
+                NSEvent *openSettings=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:_window.windowNumber context:nil characters:@"," charactersIgnoringModifiers:@"," isARepeat:NO keyCode:43];
+                if (![NSApp.mainMenu performKeyEquivalent:openSettings] || !_settingsWindow.window.visible) { [self smokeFinish:@"Command-, did not open Settings"]; return; }
+                NSView *(^findView)(NSView *, NSString *)=^NSView *(NSView *root, NSString *ident) {
+                    if (!root) return nil;
+                    NSMutableArray<NSView *> *queue=[NSMutableArray arrayWithObject:root];
+                    for (NSUInteger i=0;i<queue.count;i++) {
+                        NSView *view=queue[i];
+                        if ([view.identifier isEqual:ident]) return view;
+                        [queue addObjectsFromArray:view.subviews];
+                    }
+                    return nil;
+                };
+                NSView *content=_settingsWindow.window.contentView;
+                [content layoutSubtreeIfNeeded];
+                NSTextField *addPattern=(NSTextField *)findView(content,@"addPattern");
+                NSPopUpButton *addSpace=(NSPopUpButton *)findView(content,@"addSpace");
+                NSButton *addRule=(NSButton *)findView(content,@"addRule");
+                NSTextField *errorLabel=(NSTextField *)findView(content,@"rulesError");
+                NSTableView *table=(NSTableView *)findView(content,@"rulesTable");
+                if (!addPattern || !addSpace || !addRule || !errorLabel || !table) { [self smokeFinish:@"Settings window is missing expected link rule controls"]; return; }
+                addPattern.stringValue=@"bad?query"; [addRule performClick:nil];
+                if (_externalLinkRules.count!=0 || !errorLabel.stringValue.length) { [self smokeFinish:@"Settings accepted a link rule containing a query string"]; return; }
+                for (NSInteger i=0;i<addSpace.numberOfItems;i++) if ([[addSpace itemAtIndex:i].representedObject isEqual:_spaces[1].uid]) { [addSpace selectItemAtIndex:i]; break; }
+                addPattern.stringValue=@"DPG-Media"; [addRule performClick:nil];
+                if (_externalLinkRules.count!=1 || errorLabel.stringValue.length || table.numberOfRows!=1) { [self smokeFinish:@"Settings did not add a valid link rule"]; return; }
+                for (NSInteger i=0;i<addSpace.numberOfItems;i++) if ([[addSpace itemAtIndex:i].representedObject isEqual:_spaces[0].uid]) { [addSpace selectItemAtIndex:i]; break; }
+                addPattern.stringValue=@"dpg-media/override"; [addRule performClick:nil];
+                [table layoutSubtreeIfNeeded];
+                NSView *secondRow=[table viewAtColumn:0 row:1 makeIfNecessary:YES];
+                NSButton *moveUp=(NSButton *)findView(secondRow,@"moveUp");
+                [moveUp performClick:nil];
+                if (_externalLinkRules.count!=2 || ![_externalLinkRules[0][@"spaceID"] isEqual:_spaces[0].uid]) { [self smokeFinish:@"Moving a link rule up did not change rule priority"]; return; }
+                NSView *firstRow=[table viewAtColumn:0 row:0 makeIfNecessary:YES];
+                NSButton *toggle=(NSButton *)findView(firstRow,@"enabled");
+                [toggle performClick:nil];
+                if ([_externalLinkRules[0][@"enabled"] boolValue]) { [self smokeFinish:@"Toggling a link rule off did not disable it"]; return; }
+                [NSApp activateIgnoringOtherApps:YES]; [_settingsWindow.window makeKeyAndOrderFront:nil];
+            }
+            _smokeStep=53; break;
+        case 53: {
+            if (NSApp.keyWindow!=_settingsWindow.window) {
+                if (_smokeTicks%10==0) { [NSApp activateIgnoringOtherApps:YES]; [_settingsWindow.window makeKeyAndOrderFront:nil]; }
+                return;
+            }
+            [self captureView:_settingsWindow.window.contentView filename:@"settings-link-rules.png"];
+            NSUInteger tabsBefore=_activeSpace.tabs.count;
+            NSEvent *close=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:_settingsWindow.window.windowNumber context:nil characters:@"w" charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:13];
+            if (![NSApp.mainMenu performKeyEquivalent:close] || _settingsWindow.window.visible || _activeSpace.tabs.count!=tabsBefore) { [self smokeFinish:@"Command-W in Settings did not close only Settings"]; return; }
+            SLSpace *dev=_spaces[0], *iso=_spaces[1];
+            // Disabled top rule is skipped; second rule routes to iso.
+            [self openExternalURLArguments:@[[_smokeURL stringByAppendingString:@"DPG-Media/override"]]];
+            if (_activeSpace!=iso) { [self smokeFinish:@"External link did not skip disabled rule and route to matched space"]; return; }
+            SLTab *routed=_activeTab;
+            // Re-enable top rule; first match wins and keeps link in dev.
+            NSMutableDictionary *enabledTop=[_externalLinkRules[0] mutableCopy]; enabledTop[@"enabled"]=@YES;
+            _externalLinkRules[0]=[enabledTop copy];
+            [self activateSpace:dev];
+            [self openExternalURLArguments:@[[_smokeURL stringByAppendingString:@"DPG-Media/override"]]];
+            if (_activeSpace!=dev) { [self smokeFinish:@"Higher-priority external link rule did not win"]; return; }
+            SLTab *overrideTab=_activeTab;
+            // Keep only the DPG-Media -> iso rule.
+            [_externalLinkRules removeObjectAtIndex:0]; [self syncSettingsWindow];
+            // Query strings are ignored.
+            [self openExternalURLArguments:@[[_smokeURL stringByAppendingString:@"?q=DPG-Media"]]];
+            if (_activeSpace!=dev) { [self smokeFinish:@"External link rule matched inside a query string"]; return; }
+            SLTab *queryTab=_activeTab;
+            // Touched empty tab in current space is preserved.
+            [self addTabURL:@""]; SLTab *draftTab=_activeTab; _homeAddress.stringValue=@"draft";
+            [self openExternalURLArguments:@[[_smokeURL stringByAppendingString:@"after-draft"]]];
+            if (_activeTab==draftTab || draftTab.url.length) { [self smokeFinish:@"External link overwrote a touched empty tab"]; return; }
+            SLTab *afterDraft=_activeTab;
+            // Mixed batch: matched URL reuses untouched empty tab in target space; unmatched URL stays in initial active space.
+            [self activateSpace:iso]; [self addTabURL:@""]; SLTab *isoBlank=_activeTab;
+            [self activateSpace:dev];
+            [self openExternalURLArguments:@[[_smokeURL stringByAppendingString:@"DPG-Media/batch"],[_smokeURL stringByAppendingString:@"unmatched-batch"]]];
+            if (![isoBlank.url isEqual:[_smokeURL stringByAppendingString:@"DPG-Media/batch"]] || _activeSpace!=dev || ![_activeTab.url isEqual:[_smokeURL stringByAppendingString:@"unmatched-batch"]]) {
+                [self smokeFinish:@"Mixed external link batch did not reuse untouched empty tab or preserve initial fallback space"]; return;
+            }
+            SLTab *batchUnmatched=_activeTab;
+            for (SLTab *extra in @[routed,overrideTab,queryTab,afterDraft,draftTab,isoBlank,batchUnmatched]) [self closeTab:extra sleep:NO];
+            [self activateSpace:dev];
+            [self selectTab:[self tabWithID:_smokeExternalOriginalID]];
+            [_smokeChecks addObject:@"Settings window (⌘,) validates, adds, reorders, toggles, and saves link rules, and closes cleanly with ⌘W"];
+            [_smokeChecks addObject:@"External link routing honors rule order, disabled rules, query exclusion, untouched empty-tab reuse, and batch fallback"];
+            _smokeStep=54; break;
+        }
+        case 54: {
+            if (_closingTabs.count) return;
+            for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.closing || tab.creating) return;
+            [self activateSpace:_spaces.firstObject];
+            [self selectTab:[self tabWithID:_smokeExternalOriginalID]];
             [self setSidebarWidth:320]; [self save]; [self smokeFinish:nil]; break;
+        }
     }
 }
 - (void)smokeFinish:(NSString *)error {

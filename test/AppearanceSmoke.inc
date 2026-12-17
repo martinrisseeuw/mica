@@ -33,6 +33,9 @@
         NSMenu *menu=NSApp.mainMenu.itemArray.firstObject.submenu;
         BOOL action=NO; for (NSMenuItem *item in menu.itemArray) if (item.action==@selector(makeDefaultBrowser:) && item.target==self) action=YES;
         if (![schemes containsObject:@"http"] || ![schemes containsObject:@"https"] || !action) { [self smokeFinish:@"Default browser registration or menu action is missing"]; return; }
+        BOOL settingsItem=NO;
+        for (NSMenuItem *item in menu.itemArray) if (item.action==@selector(showSettings:) && item.target==self && [item.keyEquivalent isEqual:@","]) settingsItem=YES;
+        if (!settingsItem) { [self smokeFinish:@"Settings menu item or shortcut is missing"]; return; }
         BOOL checkUpdates=NO,automaticUpdates=NO;
         for (NSMenuItem *item in menu.itemArray) {
             if (item.action==@selector(checkForUpdates:) && item.target==_updates) checkUpdates=YES;
