@@ -73,8 +73,9 @@
     for (SLTab *tab in _activeSpace.tabs) if (!tab.closing) [tabs addObject:@{@"id":tab.uid,@"url":tab.url,@"title":[self displayTitleForTab:tab]}];
     NSMutableArray *matches=[[_activeSpace.history suggestions:_typedQuery tabs:tabs] mutableCopy];
     if (_typedQuery.length) {
-        NSString *resolved=SLResolveAddress(_typedQuery);
-        if (resolved) [matches addObject:@{@"url":resolved,@"title":[NSString stringWithFormat:[resolved hasPrefix:@"https://duckduckgo.com/?q="]?@"Search for “%@”":@"Open %@",_typedQuery],@"direct":@YES}];
+        BOOL isSearch=NO;
+        NSString *resolved=SLResolveAddressWithSearch(_typedQuery,_searchEngine,_customSearchURL,&isSearch);
+        if (resolved) [matches addObject:@{@"url":resolved,@"title":isSearch?[NSString stringWithFormat:@"Search %@ for “%@”",[self searchEngineName],_typedQuery]:[NSString stringWithFormat:@"Open %@",_typedQuery],@"direct":@YES}];
     }
     if (!matches.count) { [self hideSuggestions]; return; }
     _suggestions=matches;

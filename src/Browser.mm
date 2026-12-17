@@ -263,6 +263,8 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 @property NSMutableArray<NSString *> *pausedHosts;
 @property SLSettingsWindow *settingsWindow;
 @property NSMutableArray<NSDictionary *> *externalLinkRules;
+@property (copy) NSString *searchEngine;
+@property (copy) NSString *customSearchURL;
 @property NSPopUpButton *spacePicker;
 @property NSButton *spaceActionsButton;
 @property NSScrollView *tabScroll;
@@ -311,6 +313,9 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 @property NSString *smokeExternalOriginalID;
 @property NSString *pendingExtensionMenuSpaceID;
 - (void)refresh;
+- (NSString *)searchEngineName;
+- (NSString *)searchPlaceholder;
+- (void)applySearchEngineUI;
 - (void)syncSettingsWindow;
 - (void)showSettings:(id)sender;
 - (void)hideAddressEditor;
@@ -603,12 +608,42 @@ public:
         }];
         return true;
     }
-    void OnBeforeContextMenu(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu) override {
+    void OnBeforeContextMenu(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> menu) override {
+        if (owner_ && params) {
+            NSString *raw=[String(params->GetSelectionText()) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (raw.length) {
+                NSUInteger cap=MIN(raw.length,160UL);
+                if (cap<raw.length) cap=[raw rangeOfComposedCharacterSequenceAtIndex:cap].location;
+                NSArray<NSString *> *parts=[[raw substringToIndex:cap] componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                NSMutableArray<NSString *> *words=[NSMutableArray array];
+                for (NSString *part in parts) if (part.length) [words addObject:part];
+                NSString *compact=[words componentsJoinedByString:@" "];
+                if (compact.length>32) {
+                    NSRange range=[compact rangeOfComposedCharacterSequenceAtIndex:32];
+                    compact=[[compact substringToIndex:range.location] stringByAppendingString:@"…"];
+                }
+                compact=[compact stringByReplacingOccurrencesOfString:@"&" withString:@"&&"];
+                NSString *engineName=[[owner_ searchEngineName] stringByReplacingOccurrencesOfString:@"&" withString:@"&&"];
+                NSString *label=[NSString stringWithFormat:@"Search %@ for “%@”",engineName,compact];
+                for (const char *name : {"IDC_CONTENT_CONTEXT_SEARCHWEBFOR","IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB"}) {
+                    int cmd=cef_id_for_command_id_name(name);
+                    if (cmd>0 && menu->GetIndexOf(cmd)>=0) menu->SetLabel(cmd,label.UTF8String);
+                }
+            }
+        }
         menu->AddSeparator(); menu->AddItem(26501, "Inspect element"); menu->AddItem(26502, "Open Chrome DevTools");
     }
     bool OnContextMenuCommand(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> params, int command, EventFlags) override {
         SLTab *tab_=FindTab(source);
         if (!tab_) return false;
+        int searchCmd=cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_SEARCHWEBFOR");
+        int searchNewTabCmd=cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB");
+        if ((searchCmd>0 && command==searchCmd) || (searchNewTabCmd>0 && command==searchNewTabCmd)) {
+            if (!owner_ || owner_.quitting || tab_.closing || !params) return true;
+            NSString *url=SLSearchURL(String(params->GetSelectionText()),owner_.searchEngine,owner_.customSearchURL);
+            if (url.length) [owner_ addTabURL:url];
+            return true;
+        }
         if (command!=26501 && command!=26502) return false;
         [owner_ showToolsForTab:tab_ point:command==26501 ? CefPoint(params->GetXCoord(),params->GetYCoord()) : CefPoint()];
         return true;
@@ -677,6 +712,8 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         _sidebarReveal=_sidebarVisible?1:0;
         _toolsPosition=state[@"devToolsPosition"]; _toolsWidth=SLDevToolsWidth(state[@"devToolsWidth"]); _toolsHeight=SLDevToolsHeight(state[@"devToolsHeight"]); _adblockEnabled=[state[@"adblockEnabled"] boolValue];
         _pausedHosts=[state[@"adblockPausedHosts"] mutableCopy];
+        _customSearchURL=SLValidateCustomSearchURL(state[@"customSearchURL"],nil) ?: @"";
+        _searchEngine=SLSanitizeSearchEngine(state[@"searchEngine"],_customSearchURL);
         _externalLinkRules=[state[@"externalLinkRules"] mutableCopy];
         SLShieldLoad([NSBundle.mainBundle pathForResource:@"shield-rules" ofType:@"json"]);
         SLShieldConfigure(_adblockEnabled,_pausedHosts);
@@ -764,7 +801,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     _toolsButton.hidden=YES; _pinButton.hidden=YES; _shieldButton.hidden=YES;
     _address=[NSTextField new]; _address.bordered=NO; _address.drawsBackground=NO; _address.focusRingType=NSFocusRingTypeNone; _address.font=[NSFont systemFontOfSize:14];
     _address.cell.usesSingleLineMode=YES; _address.cell.scrollable=YES; _address.lineBreakMode=NSLineBreakByTruncatingTail;
-    _address.placeholderString=@"Search or enter a URL"; _address.target=self; _address.action=@selector(submitAddress:); _address.delegate=self;
+    _address.placeholderString=[self searchPlaceholder]; _address.target=self; _address.action=@selector(submitAddress:); _address.delegate=self;
     _address.accessibilityLabel=@"Address";
     _address.textColor=SLThemeColor(SLText);
     _addressPanel=[[SLAddressPanel alloc] initWithAddress:_address target:self];
@@ -997,13 +1034,13 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     for (NSDictionary *folder in _activeSpace.folders) for (SLTab *tab in _activeSpace.tabs) if ([tab.folderID isEqual:folder[@"id"]]) appendPin(tab);
     // Update pins without replacing the field editor or its current query.
     if ([_home isKindOfClass:SLStartPage.class] && [_home.identifier isEqual:_activeTab.uid] && !_activeTab.error) {
-        [(SLStartPage *)_home setPinnedItems:pins]; return;
+        [(SLStartPage *)_home setPinnedItems:pins]; [(SLStartPage *)_home setSearchEngineName:[self searchEngineName]]; return;
     }
     [_home removeFromSuperview];
     _homeAddress=nil;
     if (!_activeTab.error) {
         SLStartPage *page=[[SLStartPage alloc] initWithFrame:_pageHost.bounds target:self];
-        _home=page; page.identifier=_activeTab.uid; _homeAddress=page.address; _homeAddress.delegate=self; [page setPinnedItems:pins];
+        _home=page; page.identifier=_activeTab.uid; _homeAddress=page.address; _homeAddress.delegate=self; [page setPinnedItems:pins]; [page setSearchEngineName:[self searchEngineName]];
         [_pageHost addSubview:page]; [page layoutSubtreeIfNeeded]; return;
     }
     SLCanvas *canvas=[[SLCanvas alloc] initWithFrame:_pageHost.bounds]; canvas.fill=NSColor.textBackgroundColor; canvas.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -1083,7 +1120,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     _activeSpace=target; [self addTabURL:url];
 }
 - (void)navigate:(NSString *)input {
-    NSString *url=SLResolveAddress(input);
+    NSString *url=SLResolveAddressWithSearch(input,_searchEngine,_customSearchURL,nil);
     if (!url) { NSBeep(); _status.stringValue=@"Enter an http or https address, or a search."; return; }
     [self hideAddressEditor]; [self hideSuggestions];
     if (!url.length) { [self addTabURL:@""]; return; }
@@ -1833,7 +1870,7 @@ scrollWindow(window,document);
     }
     NSMutableArray *rules=[NSMutableArray array];
     for (NSDictionary *rule in _externalLinkRules) if ([activeSpaceIDs containsObject:rule[@"spaceID"]]) [rules addObject:rule];
-    return @{@"version":@1,@"activeSpace":_activeSpace.uid,@"spaces":spaces,@"sidebarVisible":@(_sidebarVisible),@"sidebarWidth":@(_sidebarWidth),@"adblockEnabled":@(_adblockEnabled),@"adblockPausedHosts":_pausedHosts,@"externalLinkRules":rules,@"devToolsPosition":_toolsPosition,@"devToolsWidth":@(_toolsWidth),@"devToolsHeight":@(_toolsHeight)};
+    return @{@"version":@1,@"activeSpace":_activeSpace.uid,@"spaces":spaces,@"sidebarVisible":@(_sidebarVisible),@"sidebarWidth":@(_sidebarWidth),@"adblockEnabled":@(_adblockEnabled),@"adblockPausedHosts":_pausedHosts,@"searchEngine":_searchEngine ?: SLDefaultSearchEngineID,@"customSearchURL":_customSearchURL ?: @"",@"externalLinkRules":rules,@"devToolsPosition":_toolsPosition,@"devToolsWidth":@(_toolsWidth),@"devToolsHeight":@(_toolsHeight)};
 }
 - (void)save {
     [_saveTimer invalidate]; _saveTimer=nil;
@@ -1891,8 +1928,18 @@ scrollWindow(window,document);
     for (SLSpace *space in _spaces) if (!space.removing) [items addObject:@{@"id":space.uid,@"name":space.name ?: @"Space"}];
     return items;
 }
+- (NSString *)searchEngineName {
+    return SLSearchEngineName(_searchEngine,_customSearchURL);
+}
+- (NSString *)searchPlaceholder {
+    return [NSString stringWithFormat:@"Search %@ or enter a URL",[self searchEngineName]];
+}
+- (void)applySearchEngineUI {
+    _address.placeholderString=[self searchPlaceholder];
+    if ([_home isKindOfClass:SLStartPage.class]) [(SLStartPage *)_home setSearchEngineName:[self searchEngineName]];
+}
 - (void)syncSettingsWindow {
-    if (_settingsWindow) [_settingsWindow updateSpaces:[self spaceSummaries] activeSpaceID:_activeSpace.uid rules:_externalLinkRules];
+    if (_settingsWindow) [_settingsWindow updateSpaces:[self spaceSummaries] activeSpaceID:_activeSpace.uid rules:_externalLinkRules searchEngine:_searchEngine customSearchURL:_customSearchURL];
 }
 - (void)showSettings:(id)sender {
     if (_quitting) return;
@@ -1909,6 +1956,14 @@ scrollWindow(window,document);
                 for (SLTab *tab in space.tabs) if (tab.uid) [reserved addObject:tab.uid];
             }
             controller.externalLinkRules=[SLSanitizeExternalLinkRules(rules,spaceIDs,reserved) mutableCopy];
+            [controller save];
+            [controller syncSettingsWindow];
+        } onSearchEngineChange:^(NSString *engineID, NSString *customURL) {
+            SLController *controller=owner; if (!controller || controller.quitting) return;
+            NSString *validCustom=SLValidateCustomSearchURL(customURL,nil) ?: @"";
+            controller.customSearchURL=validCustom;
+            controller.searchEngine=SLSanitizeSearchEngine(engineID,validCustom);
+            [controller applySearchEngineUI];
             [controller save];
             [controller syncSettingsWindow];
         }];
@@ -2186,6 +2241,7 @@ scrollWindow(window,document);
         for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.pinned && (space.folders.count!=1 || ![tab.folderID isEqual:space.folders.firstObject[@"id"]] || !tab.pinURL.length || ![tab.pinName isEqual:@"Docs & Notes"])) { [self smokeFinish:@"Pinned folder, custom name, or saved URL did not survive restart"]; return; }
         [_smokeChecks addObject:@"Saved pin URL, custom name, and folder membership survive restart without reopening the pin"];
         if (!_adblockEnabled || ![_pausedHosts containsObject:@"example.com"]) { [self smokeFinish:@"Shield preferences were not restored"]; return; }
+        if (![_searchEngine isEqual:@"google"] || ![_customSearchURL isEqual:@"https://search.example.test/q?s=%s"]) { [self smokeFinish:@"Search engine preference did not survive restart"]; return; }
         if (_externalLinkRules.count!=1 || ![_externalLinkRules[0][@"pattern"] isEqual:@"DPG-Media"] || ![_externalLinkRules[0][@"mode"] isEqual:@"contains"] || ![_externalLinkRules[0][@"enabled"] boolValue] || ![_externalLinkRules[0][@"spaceID"] isEqual:_spaces[1].uid]) { [self smokeFinish:@"External link rules did not survive restart"]; return; }
         if (![_toolsPosition isEqual:@"right"]) { [self smokeFinish:@"DevTools position did not persist"]; return; }
         if (_toolsWidth!=580 || _toolsHeight!=280) { [self smokeFinish:@"Resized DevTools dimensions did not survive restart"]; return; }
@@ -2199,6 +2255,7 @@ scrollWindow(window,document);
         [_smokeChecks addObject:@"Inactive restored tabs remain unloaded"];
         [_smokeChecks addObject:@"Space cookies persist across a clean restart"];
         [_smokeChecks addObject:@"External link rules survive restart"];
+        [_smokeChecks addObject:@"Search engine and custom URL template survive restart"];
         [self smokeFinish:nil]; return;
     }
     if ([NSProcessInfo.processInfo.environment[@"SEARCHLIGHT_EXTENSION_PROBE"] isEqual:@"1"]) { [self extensionProbeTick]; return; }
@@ -2743,12 +2800,27 @@ scrollWindow(window,document);
                 };
                 NSView *content=_settingsWindow.window.contentView;
                 [content layoutSubtreeIfNeeded];
+                NSPopUpButton *searchPopup=(NSPopUpButton *)findView(content,@"searchEngine");
+                NSTextField *customSearch=(NSTextField *)findView(content,@"customSearchURL");
+                NSButton *saveSearch=(NSButton *)findView(content,@"saveCustomSearch");
+                NSTextField *searchError=(NSTextField *)findView(content,@"searchError");
                 NSTextField *addPattern=(NSTextField *)findView(content,@"addPattern");
                 NSPopUpButton *addSpace=(NSPopUpButton *)findView(content,@"addSpace");
                 NSButton *addRule=(NSButton *)findView(content,@"addRule");
                 NSTextField *errorLabel=(NSTextField *)findView(content,@"rulesError");
                 NSTableView *table=(NSTableView *)findView(content,@"rulesTable");
-                if (!addPattern || !addSpace || !addRule || !errorLabel || !table) { [self smokeFinish:@"Settings window is missing expected link rule controls"]; return; }
+                if (!searchPopup || !customSearch || !saveSearch || !searchError || !addPattern || !addSpace || !addRule || !errorLabel || !table) { [self smokeFinish:@"Settings window is missing expected controls"]; return; }
+                if (![_searchEngine isEqual:@"duckduckgo"] || !customSearch.hidden || ![[searchPopup selectedItem].representedObject isEqual:@"duckduckgo"] || ![_address.placeholderString isEqual:@"Search DuckDuckGo or enter a URL"]) { [self smokeFinish:@"Settings search engine did not default to DuckDuckGo"]; return; }
+                void (^pickEngine)(NSString *)=^(NSString *ident) {
+                    for (NSInteger i=0;i<searchPopup.numberOfItems;i++) if ([[searchPopup itemAtIndex:i].representedObject isEqual:ident]) { [searchPopup selectItemAtIndex:i]; break; }
+                    [NSApp sendAction:searchPopup.action to:searchPopup.target from:searchPopup];
+                };
+                pickEngine(@"custom");
+                if (customSearch.hidden || ![_searchEngine isEqual:@"duckduckgo"]) { [self smokeFinish:@"Selecting Custom search did not reveal field without replacing active engine"]; return; }
+                customSearch.stringValue=@"javascript:alert('%s')"; [saveSearch performClick:nil];
+                if (![_searchEngine isEqual:@"duckduckgo"] || ![searchError.textColor isEqual:NSColor.systemRedColor]) { [self smokeFinish:@"Settings accepted an unsafe custom search URL"]; return; }
+                customSearch.stringValue=@"HTTPS://search.example.test/q?s=%s"; [saveSearch performClick:nil];
+                if (![_searchEngine isEqual:@"custom"] || ![_customSearchURL isEqual:@"https://search.example.test/q?s=%s"] || ![customSearch.stringValue isEqual:@"https://search.example.test/q?s=%s"] || saveSearch.enabled || ![_address.placeholderString isEqual:@"Search search.example.test or enter a URL"]) { [self smokeFinish:@"Settings did not save and apply a valid custom search URL"]; return; }
                 addPattern.stringValue=@"bad?query"; [addRule performClick:nil];
                 if (_externalLinkRules.count!=0 || !errorLabel.stringValue.length) { [self smokeFinish:@"Settings accepted a link rule containing a query string"]; return; }
                 for (NSInteger i=0;i<addSpace.numberOfItems;i++) if ([[addSpace itemAtIndex:i].representedObject isEqual:_spaces[1].uid]) { [addSpace selectItemAtIndex:i]; break; }
@@ -2773,6 +2845,22 @@ scrollWindow(window,document);
                 if (_smokeTicks%10==0) { [NSApp activateIgnoringOtherApps:YES]; [_settingsWindow.window makeKeyAndOrderFront:nil]; }
                 return;
             }
+            [self captureView:_settingsWindow.window.contentView filename:@"settings-search-custom.png"];
+            {
+                NSView *content=_settingsWindow.window.contentView;
+                NSMutableArray<NSView *> *queue=[NSMutableArray arrayWithObject:content];
+                NSPopUpButton *searchPopup=nil; NSTextField *customSearch=nil;
+                for (NSUInteger i=0;i<queue.count;i++) {
+                    NSView *v=queue[i];
+                    if ([v.identifier isEqual:@"searchEngine"]) searchPopup=(NSPopUpButton *)v;
+                    else if ([v.identifier isEqual:@"customSearchURL"]) customSearch=(NSTextField *)v;
+                    [queue addObjectsFromArray:v.subviews];
+                }
+                for (NSInteger i=0;i<searchPopup.numberOfItems;i++) if ([[searchPopup itemAtIndex:i].representedObject isEqual:@"google"]) { [searchPopup selectItemAtIndex:i]; break; }
+                [NSApp sendAction:searchPopup.action to:searchPopup.target from:searchPopup];
+                [content layoutSubtreeIfNeeded];
+                if (![_searchEngine isEqual:@"google"] || ![_customSearchURL isEqual:@"https://search.example.test/q?s=%s"] || !customSearch.hidden || ![_address.placeholderString isEqual:@"Search Google or enter a URL"]) { [self smokeFinish:@"Switching to Google did not update active search engine or preserve custom URL"]; return; }
+            }
             [self captureView:_settingsWindow.window.contentView filename:@"settings-link-rules.png"];
             NSUInteger tabsBefore=_activeSpace.tabs.count;
             NSEvent *close=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:_settingsWindow.window.windowNumber context:nil characters:@"w" charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:13];
@@ -2795,8 +2883,16 @@ scrollWindow(window,document);
             [self openExternalURLArguments:@[[_smokeURL stringByAppendingString:@"?q=DPG-Media"]]];
             if (_activeSpace!=dev) { [self smokeFinish:@"External link rule matched inside a query string"]; return; }
             SLTab *queryTab=_activeTab;
-            // Touched empty tab in current space is preserved.
-            [self addTabURL:@""]; SLTab *draftTab=_activeTab; _homeAddress.stringValue=@"draft";
+            // Start page and address suggestions reflect the chosen search engine; touched empty tab is preserved.
+            [self addTabURL:@""]; SLTab *draftTab=_activeTab;
+            if (![_homeAddress.placeholderAttributedString.string isEqual:@"Search Google or enter a URL"]) { [self smokeFinish:@"Start page placeholder did not reflect selected search engine"]; return; }
+            [_window makeKeyAndOrderFront:nil]; [_window makeFirstResponder:_homeAddress];
+            _homeAddress.stringValue=@"dora query"; [self updateSuggestions:_homeAddress complete:NO];
+            NSDictionary *searchSuggestion=_suggestions.lastObject;
+            if (![searchSuggestion[@"url"] isEqual:@"https://www.google.com/search?q=dora%20query"] || ![searchSuggestion[@"title"] isEqual:@"Search Google for “dora query”"]) { [self smokeFinish:@"Search suggestion did not use selected search engine"]; return; }
+            _homeAddress.stringValue=@"https://www.google.com/search?q=dora"; [self updateSuggestions:_homeAddress complete:NO];
+            if (![_suggestions.lastObject[@"title"] isEqual:@"Open https://www.google.com/search?q=dora"]) { [self smokeFinish:@"Direct search URL was mislabeled as a search suggestion"]; return; }
+            [self hideSuggestions]; _homeAddress.stringValue=@"draft";
             [self openExternalURLArguments:@[[_smokeURL stringByAppendingString:@"after-draft"]]];
             if (_activeTab==draftTab || draftTab.url.length) { [self smokeFinish:@"External link overwrote a touched empty tab"]; return; }
             SLTab *afterDraft=_activeTab;
@@ -2812,6 +2908,7 @@ scrollWindow(window,document);
             [self activateSpace:dev];
             [self selectTab:[self tabWithID:_smokeExternalOriginalID]];
             [_smokeChecks addObject:@"Settings window (⌘,) validates, adds, reorders, toggles, and saves link rules, and closes cleanly with ⌘W"];
+            [_smokeChecks addObject:@"Settings window (⌘,) switches search engines, validates custom %s URLs, and updates placeholders and suggestions"];
             [_smokeChecks addObject:@"External link routing honors rule order, disabled rules, query exclusion, untouched empty-tab reuse, and batch fallback"];
             _smokeStep=54; break;
         }

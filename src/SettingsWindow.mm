@@ -2,6 +2,7 @@
 #import "Model.h"
 
 static NSPasteboardType const SLRulePasteboardType = @"nl.martnr.mica.link-rule-id";
+static const CGFloat SLSearchEnginePopupWidth = 176;
 static const CGFloat SLModeColumnWidth = 112;
 static const CGFloat SLSpaceColumnWidth = 148;
 static const CGFloat SLActionButtonSize = 24;
@@ -20,6 +21,31 @@ static NSString *SLPlaceholderForMode(NSString *mode) {
         if ([entry[0] isEqual:mode]) return entry[2];
     }
     return @"e.g. DPG-Media";
+}
+
+static NSString *SLSearchEngineTemplate(NSString *engineID) {
+    for (NSDictionary<NSString *, NSString *> *engine in SLSearchEngines()) {
+        if ([engine[@"id"] isEqual:engineID]) return engine[@"url"];
+    }
+    return nil;
+}
+
+static void SLPopulateSearchEnginePopup(NSPopUpButton *popup, NSString *selectedID) {
+    [popup.menu removeAllItems];
+    NSInteger selectedIndex = 0;
+    NSArray<NSDictionary<NSString *, NSString *> *> *engines = SLSearchEngines();
+    for (NSUInteger i = 0; i < engines.count; i++) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:engines[i][@"name"] action:nil keyEquivalent:@""];
+        item.representedObject = engines[i][@"id"];
+        [popup.menu addItem:item];
+        if ([engines[i][@"id"] isEqual:selectedID]) selectedIndex = (NSInteger)i;
+    }
+    [popup.menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *custom = [[NSMenuItem alloc] initWithTitle:@"Custom…" action:nil keyEquivalent:@""];
+    custom.representedObject = SLCustomSearchEngineID;
+    [popup.menu addItem:custom];
+    if ([selectedID isEqual:SLCustomSearchEngineID]) selectedIndex = popup.numberOfItems - 1;
+    if (popup.numberOfItems) [popup selectItemAtIndex:selectedIndex];
 }
 
 static void SLPopulateModePopup(NSPopUpButton *popup, NSString *selectedMode) {
@@ -190,6 +216,17 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
 
 @interface SLSettingsWindow () <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSWindowDelegate>
 @property (copy) void (^onChange)(NSArray<NSDictionary *> *rules);
+@property (copy) void (^onSearchEngineChange)(NSString *engineID, NSString *customURL);
+@property (copy) NSString *searchEngine;
+@property (copy) NSString *customSearchURL;
+@property BOOL editingCustomSearch;
+@property BOOL hasSearchError;
+@property NSPopUpButton *searchEnginePopup;
+@property NSTextField *searchTemplateLabel;
+@property NSTextField *customSearchField;
+@property NSButton *saveCustomSearchButton;
+@property NSTextField *searchErrorLabel;
+@property NSLayoutConstraint *sectionDividerTop;
 @property (copy) NSArray<NSDictionary *> *spaces;
 @property (copy) NSString *activeSpaceID;
 @property (strong) NSMutableArray<NSDictionary *> *rules;
@@ -208,18 +245,23 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
 @end
 
 @implementation SLSettingsWindow
-- (instancetype)initWithAutosaveEnabled:(BOOL)autosave onChange:(void (^)(NSArray<NSDictionary *> *))onChange {
+- (instancetype)initWithAutosaveEnabled:(BOOL)autosave
+                               onChange:(void (^)(NSArray<NSDictionary *> *))onChange
+                   onSearchEngineChange:(void (^)(NSString *, NSString *))onSearchEngineChange {
     NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 700, 460) styleMask:mask backing:NSBackingStoreBuffered defer:NO];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 700, 560) styleMask:mask backing:NSBackingStoreBuffered defer:NO];
     if (!(self = [super initWithWindow:window])) return nil;
     _onChange = [onChange copy];
+    _onSearchEngineChange = [onSearchEngineChange copy];
+    _searchEngine = SLDefaultSearchEngineID;
+    _customSearchURL = @"";
     _spaces = @[];
     _rules = [NSMutableArray array];
     _lastCommitValid = YES;
 
     window.title = @"Settings";
     window.identifier = @"settingsWindow";
-    window.minSize = NSMakeSize(620, 340);
+    window.minSize = NSMakeSize(620, 440);
     window.releasedWhenClosed = NO;
     window.delegate = self;
     [window center];
@@ -228,6 +270,63 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     SLSettingsContentView *content = [[SLSettingsContentView alloc] initWithFrame:window.contentView.bounds];
     content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     window.contentView = content;
+
+    NSTextField *searchTitle = [NSTextField labelWithString:@"Search Engine"];
+    searchTitle.font = [NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
+    searchTitle.textColor = NSColor.labelColor;
+    searchTitle.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSTextField *searchSubtitle = [NSTextField wrappingLabelWithString:@"Choose the search engine used for searches from the new tab page, address bar, and context menu."];
+    searchSubtitle.font = [NSFont systemFontOfSize:12];
+    searchSubtitle.textColor = NSColor.secondaryLabelColor;
+    searchSubtitle.translatesAutoresizingMaskIntoConstraints = NO;
+
+    _searchEnginePopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    _searchEnginePopup.target = self;
+    _searchEnginePopup.action = @selector(changeSearchEngine:);
+    _searchEnginePopup.accessibilityLabel = @"Search engine";
+    _searchEnginePopup.identifier = @"searchEngine";
+    _searchEnginePopup.translatesAutoresizingMaskIntoConstraints = NO;
+    SLPopulateSearchEnginePopup(_searchEnginePopup, _searchEngine);
+
+    _searchTemplateLabel = [NSTextField labelWithString:@""];
+    _searchTemplateLabel.font = [NSFont systemFontOfSize:12];
+    _searchTemplateLabel.textColor = NSColor.tertiaryLabelColor;
+    _searchTemplateLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    _searchTemplateLabel.identifier = @"searchTemplate";
+    _searchTemplateLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [_searchTemplateLabel setContentCompressionResistancePriority:250 forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    _customSearchField = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    _customSearchField.bezelStyle = NSTextFieldRoundedBezel;
+    _customSearchField.font = [NSFont systemFontOfSize:13];
+    _customSearchField.usesSingleLineMode = YES;
+    _customSearchField.cell.scrollable = YES;
+    _customSearchField.lineBreakMode = NSLineBreakByTruncatingTail;
+    _customSearchField.placeholderString = @"https://example.com/search?q=%s";
+    _customSearchField.delegate = self;
+    _customSearchField.accessibilityLabel = @"Custom search URL";
+    _customSearchField.identifier = @"customSearchURL";
+    _customSearchField.translatesAutoresizingMaskIntoConstraints = NO;
+    [_customSearchField setContentHuggingPriority:200 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_customSearchField setContentCompressionResistancePriority:250 forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    _saveCustomSearchButton = [NSButton buttonWithTitle:@"Save" target:self action:@selector(saveCustomSearch:)];
+    _saveCustomSearchButton.bezelStyle = NSBezelStyleRounded;
+    _saveCustomSearchButton.identifier = @"saveCustomSearch";
+    _saveCustomSearchButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_saveCustomSearchButton setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    _searchErrorLabel = [NSTextField labelWithString:@""];
+    _searchErrorLabel.font = [NSFont systemFontOfSize:11];
+    _searchErrorLabel.textColor = NSColor.secondaryLabelColor;
+    _searchErrorLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    _searchErrorLabel.identifier = @"searchError";
+    _searchErrorLabel.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSBox *sectionDivider = [NSBox new];
+    sectionDivider.boxType = NSBoxSeparator;
+    sectionDivider.translatesAutoresizingMaskIntoConstraints = NO;
 
     NSTextField *title = [NSTextField labelWithString:@"Link Rules"];
     title.font = [NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
@@ -339,14 +438,49 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     autosaveNote.textColor = NSColor.tertiaryLabelColor;
     autosaveNote.translatesAutoresizingMaskIntoConstraints = NO;
 
-    for (NSView *view in @[title, subtitle, _addMode, _addPattern, _addSpace, _addButton, _errorLabel, matchHeader, patternHeader, spaceHeader, _scrollView, _emptyState, _summaryLabel, autosaveNote]) {
+    for (NSView *view in @[searchTitle, searchSubtitle, _searchEnginePopup, _searchTemplateLabel, _customSearchField, _saveCustomSearchButton, _searchErrorLabel, sectionDivider, title, subtitle, _addMode, _addPattern, _addSpace, _addButton, _errorLabel, matchHeader, patternHeader, spaceHeader, _scrollView, _emptyState, _summaryLabel, autosaveNote]) {
         [content addSubview:view];
     }
 
     const CGFloat margin = 24;
     const CGFloat actionsWidth = SLActionButtonSize * 3 + 4 + 10;
+    _sectionDividerTop = [sectionDivider.topAnchor constraintEqualToAnchor:_searchEnginePopup.bottomAnchor constant:20];
     [NSLayoutConstraint activateConstraints:@[
-        [title.topAnchor constraintEqualToAnchor:content.topAnchor constant:20],
+        [searchTitle.topAnchor constraintEqualToAnchor:content.topAnchor constant:20],
+        [searchTitle.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:margin],
+        [searchTitle.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-margin],
+
+        [searchSubtitle.topAnchor constraintEqualToAnchor:searchTitle.bottomAnchor constant:6],
+        [searchSubtitle.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:margin],
+        [searchSubtitle.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-margin],
+
+        [_searchEnginePopup.topAnchor constraintEqualToAnchor:searchSubtitle.bottomAnchor constant:12],
+        [_searchEnginePopup.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:margin],
+        [_searchEnginePopup.widthAnchor constraintEqualToConstant:SLSearchEnginePopupWidth],
+
+        [_searchTemplateLabel.leadingAnchor constraintEqualToAnchor:_searchEnginePopup.trailingAnchor constant:12],
+        [_searchTemplateLabel.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-margin],
+        [_searchTemplateLabel.centerYAnchor constraintEqualToAnchor:_searchEnginePopup.centerYAnchor],
+
+        [_customSearchField.leadingAnchor constraintEqualToAnchor:_searchEnginePopup.trailingAnchor constant:8],
+        [_customSearchField.centerYAnchor constraintEqualToAnchor:_searchEnginePopup.centerYAnchor],
+
+        [_saveCustomSearchButton.leadingAnchor constraintEqualToAnchor:_customSearchField.trailingAnchor constant:8],
+        [_saveCustomSearchButton.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-margin],
+        [_saveCustomSearchButton.centerYAnchor constraintEqualToAnchor:_searchEnginePopup.centerYAnchor],
+        [_saveCustomSearchButton.widthAnchor constraintGreaterThanOrEqualToConstant:64],
+
+        [_searchErrorLabel.topAnchor constraintEqualToAnchor:_searchEnginePopup.bottomAnchor constant:6],
+        [_searchErrorLabel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:margin],
+        [_searchErrorLabel.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-margin],
+        [_searchErrorLabel.heightAnchor constraintEqualToConstant:16],
+
+        _sectionDividerTop,
+        [sectionDivider.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:margin],
+        [sectionDivider.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-margin],
+        [sectionDivider.heightAnchor constraintEqualToConstant:1],
+
+        [title.topAnchor constraintEqualToAnchor:sectionDivider.bottomAnchor constant:18],
         [title.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:margin],
         [title.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-margin],
 
@@ -399,6 +533,7 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
         [autosaveNote.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-margin]
     ]];
 
+    [self refreshSearchUI];
     [self refreshChrome];
     return self;
 }
@@ -415,7 +550,7 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     BOOL wasVisible = self.window.visible;
     [super showWindow:sender];
     [_tableView sizeLastColumnToFit];
-    if (!wasVisible) [self.window makeFirstResponder:_addPattern];
+    if (!wasVisible) [self.window makeFirstResponder:nil];
 }
 
 - (void)windowDidResize:(NSNotification *)notification {
@@ -426,7 +561,28 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     [self commitEdits];
 }
 
-- (void)updateSpaces:(NSArray<NSDictionary *> *)spaces activeSpaceID:(NSString *)activeSpaceID rules:(NSArray<NSDictionary *> *)rules {
+- (void)updateSpaces:(NSArray<NSDictionary *> *)spaces
+       activeSpaceID:(NSString *)activeSpaceID
+               rules:(NSArray<NSDictionary *> *)rules
+        searchEngine:(NSString *)searchEngine
+     customSearchURL:(NSString *)customSearchURL {
+    NSString *nextCustom = SLValidateCustomSearchURL(customSearchURL, nil) ?: @"";
+    NSString *nextEngine = SLSanitizeSearchEngine(searchEngine, nextCustom);
+    BOOL searchChanged = ![_searchEngine isEqual:nextEngine] || ![_customSearchURL isEqual:nextCustom];
+    if (searchChanged) {
+        _searchEngine = [nextEngine copy];
+        _customSearchURL = [nextCustom copy];
+        NSResponder *responder = self.window.firstResponder;
+        BOOL editingField = [responder isKindOfClass:NSTextView.class] && (id)((NSTextView *)responder).delegate == (id)_customSearchField;
+        if (!editingField) {
+            _editingCustomSearch = [_searchEngine isEqual:SLCustomSearchEngineID];
+            _customSearchField.stringValue = _customSearchURL;
+            SLPopulateSearchEnginePopup(_searchEnginePopup, _searchEngine);
+            [self setSearchError:nil];
+        } else {
+            [self refreshSearchUI];
+        }
+    }
     NSArray<NSDictionary *> *nextSpaces = spaces ?: @[];
     NSArray<NSDictionary *> *nextRules = rules ?: @[];
     BOOL spacesChanged = ![_spaces isEqual:nextSpaces];
@@ -454,7 +610,9 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     BOOL previous = _suppressCommit;
     _suppressCommit = YES;
     NSResponder *responder = self.window.firstResponder;
-    if ([responder isKindOfClass:NSTextView.class] && (id)((NSTextView *)responder).delegate != (id)_addPattern) {
+    if ([responder isKindOfClass:NSTextView.class] &&
+        (id)((NSTextView *)responder).delegate != (id)_addPattern &&
+        (id)((NSTextView *)responder).delegate != (id)_customSearchField) {
         [self.window makeFirstResponder:nil];
     }
     [_tableView reloadData];
@@ -482,6 +640,122 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     }
 }
 
+- (void)refreshSearchUI {
+    BOOL showCustom = _editingCustomSearch;
+    _searchTemplateLabel.hidden = showCustom;
+    _customSearchField.hidden = !showCustom;
+    _saveCustomSearchButton.hidden = !showCustom;
+    _searchErrorLabel.hidden = !showCustom;
+    _sectionDividerTop.constant = showCustom ? 40 : 20;
+    if (showCustom) {
+        NSString *draft = [_customSearchField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        BOOL alreadySaved = [_searchEngine isEqual:SLCustomSearchEngineID] && [draft isEqual:_customSearchURL];
+        _saveCustomSearchButton.enabled = !alreadySaved;
+        if (!_hasSearchError) {
+            _searchErrorLabel.textColor = NSColor.secondaryLabelColor;
+            _searchErrorLabel.stringValue = @"Use %s where the search query goes.";
+        }
+    } else {
+        _searchTemplateLabel.stringValue = SLSearchEngineTemplate(_searchEngine) ?: @"";
+        _hasSearchError = NO;
+        _searchErrorLabel.stringValue = @"";
+    }
+}
+
+- (void)setSearchError:(NSString *)message {
+    if (message.length) {
+        _hasSearchError = YES;
+        _searchErrorLabel.textColor = NSColor.systemRedColor;
+        _searchErrorLabel.stringValue = message;
+    } else {
+        _hasSearchError = NO;
+        [self refreshSearchUI];
+    }
+}
+
+- (void)emitSearchEngineChange {
+    [self refreshSearchUI];
+    if (_onSearchEngineChange) _onSearchEngineChange([_searchEngine copy], [_customSearchURL copy]);
+}
+
+- (void)endCustomSearchEditing {
+    BOOL previous = _suppressCommit;
+    _suppressCommit = YES;
+    NSResponder *responder = self.window.firstResponder;
+    if ([responder isKindOfClass:NSTextView.class] && (id)((NSTextView *)responder).delegate == (id)_customSearchField) {
+        [self.window makeFirstResponder:nil];
+    }
+    _suppressCommit = previous;
+}
+
+- (void)restoreSavedSearchUI {
+    _customSearchField.stringValue = _customSearchURL ?: @"";
+    _editingCustomSearch = [_searchEngine isEqual:SLCustomSearchEngineID];
+    SLPopulateSearchEnginePopup(_searchEnginePopup, _searchEngine);
+    [self setSearchError:nil];
+    [self refreshSearchUI];
+}
+
+- (BOOL)applyCustomSearchURL:(BOOL)interactive {
+    NSString *error = nil;
+    NSString *normalized = SLValidateCustomSearchURL(_customSearchField.stringValue, &error);
+    if (!normalized) {
+        if (interactive) {
+            [self setSearchError:error];
+            [self.window makeFirstResponder:_customSearchField];
+            NSBeep();
+        } else {
+            NSString *trimmed = [_customSearchField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (trimmed.length || [_searchEngine isEqual:SLCustomSearchEngineID]) [self setSearchError:error];
+            else [self setSearchError:nil];
+        }
+        return NO;
+    }
+    if (interactive) [self endCustomSearchEditing];
+    _customSearchField.stringValue = normalized;
+    BOOL changed = ![_searchEngine isEqual:SLCustomSearchEngineID] || ![_customSearchURL isEqual:normalized];
+    _searchEngine = SLCustomSearchEngineID;
+    _customSearchURL = [normalized copy];
+    _editingCustomSearch = YES;
+    [self setSearchError:nil];
+    [self refreshSearchUI];
+    if (changed) [self emitSearchEngineChange];
+    return YES;
+}
+
+- (void)changeSearchEngine:(NSPopUpButton *)sender {
+    NSString *selected = sender.selectedItem.representedObject ?: SLDefaultSearchEngineID;
+    if ([selected isEqual:SLCustomSearchEngineID]) {
+        _editingCustomSearch = YES;
+        if (![_searchEngine isEqual:SLCustomSearchEngineID]) {
+            _customSearchField.stringValue = _customSearchURL ?: @"";
+        }
+        [self setSearchError:nil];
+        [self refreshSearchUI];
+        if (_customSearchURL.length) {
+            if (![_searchEngine isEqual:SLCustomSearchEngineID]) {
+                _searchEngine = SLCustomSearchEngineID;
+                [self emitSearchEngineChange];
+            }
+        } else {
+            [self.window makeFirstResponder:_customSearchField];
+        }
+        return;
+    }
+    [self endCustomSearchEditing];
+    _editingCustomSearch = NO;
+    _customSearchField.stringValue = _customSearchURL ?: @"";
+    BOOL changed = ![_searchEngine isEqual:selected];
+    _searchEngine = [selected copy];
+    [self setSearchError:nil];
+    [self refreshSearchUI];
+    if (changed) [self emitSearchEngineChange];
+}
+
+- (void)saveCustomSearch:(id)sender {
+    [self applyCustomSearchURL:YES];
+}
+
 - (void)emitChange {
     [self refreshChrome];
     if (_onChange) _onChange([_rules copy]);
@@ -491,14 +765,27 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     _errorLabel.stringValue = message ?: @"";
 }
 
-- (BOOL)commitEdits {
+- (BOOL)commitRuleEdits {
     _lastCommitValid = YES;
     NSResponder *responder = self.window.firstResponder;
     if ([responder isKindOfClass:NSTextView.class]) {
         NSTextView *editor = (NSTextView *)responder;
-        if ((id)editor.delegate != (id)_addPattern) [self.window makeFirstResponder:nil];
+        if ((id)editor.delegate != (id)_addPattern && (id)editor.delegate != (id)_customSearchField) {
+            [self.window makeFirstResponder:nil];
+        }
     }
     return _lastCommitValid;
+}
+
+- (BOOL)commitEdits {
+    BOOL rulesValid = [self commitRuleEdits];
+    BOOL searchValid = YES;
+    if (_editingCustomSearch) {
+        searchValid = [self applyCustomSearchURL:NO];
+        if (!searchValid) [self restoreSavedSearchUI];
+    }
+    [self endCustomSearchEditing];
+    return rulesValid && searchValid;
 }
 
 - (void)addModeChanged:(id)sender {
@@ -512,7 +799,7 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
 }
 
 - (void)addRule:(id)sender {
-    if (![self commitEdits]) return;
+    if (![self commitRuleEdits]) return;
     if (_rules.count >= SLExternalLinkRuleLimit) {
         [self setError:[NSString stringWithFormat:@"You can save up to %lu link rules.", (unsigned long)SLExternalLinkRuleLimit]];
         NSBeep();
@@ -555,7 +842,7 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
 - (void)toggleRule:(NSButton *)sender {
     NSInteger row = [self rowForControl:sender];
     if (row < 0) return;
-    if (![self commitEdits]) {
+    if (![self commitRuleEdits]) {
         sender.state = sender.state == NSControlStateValueOn ? NSControlStateValueOff : NSControlStateValueOn;
         return;
     }
@@ -574,7 +861,7 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     NSInteger row = [self rowForControl:sender];
     if (row < 0) return;
     NSString *previousMode = _rules[(NSUInteger)row][@"mode"];
-    if (![self commitEdits]) {
+    if (![self commitRuleEdits]) {
         SLPopulateModePopup(sender, previousMode);
         return;
     }
@@ -608,7 +895,7 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     NSInteger row = [self rowForControl:sender];
     if (row < 0) return;
     NSString *previousSpaceID = _rules[(NSUInteger)row][@"spaceID"];
-    if (![self commitEdits]) {
+    if (![self commitRuleEdits]) {
         SLPopulateSpacePopup(sender, _spaces, previousSpaceID);
         return;
     }
@@ -626,7 +913,7 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
 - (void)moveRuleAtRow:(NSInteger)row toIndex:(NSInteger)targetIndex {
     if (row < 0 || (NSUInteger)row >= _rules.count) return;
     NSString *ruleID = _rules[(NSUInteger)row][@"id"];
-    if (![self commitEdits]) return;
+    if (![self commitRuleEdits]) return;
     NSArray<NSDictionary *> *reordered = SLMoveExternalLinkRule(_rules, ruleID, targetIndex);
     if (!reordered) return;
     _rules = [reordered mutableCopy];
@@ -655,6 +942,11 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
 }
 
 - (void)controlTextDidChange:(NSNotification *)notification {
+    if (notification.object == _customSearchField) {
+        if (_hasSearchError) [self setSearchError:nil];
+        else [self refreshSearchUI];
+        return;
+    }
     if (_errorLabel.stringValue.length) [self setError:nil];
 }
 
@@ -662,6 +954,10 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
     if (_suppressCommit) return;
     NSTextField *field = notification.object;
     if (![field isKindOfClass:NSTextField.class] || field == _addPattern) return;
+    if (field == _customSearchField) {
+        [self applyCustomSearchURL:NO];
+        return;
+    }
     NSInteger row = [self rowForControl:field];
     if (row < 0) return;
     NSDictionary *existing = _rules[(NSUInteger)row];
@@ -693,6 +989,10 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
     if (command == @selector(insertNewline:) || command == @selector(insertNewlineIgnoringFieldEditor:)) {
+        if (control == _customSearchField) {
+            [self saveCustomSearch:nil];
+            return YES;
+        }
         if (control == _addPattern) {
             [self addRule:nil];
             return YES;
@@ -701,6 +1001,11 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
         return YES;
     }
     if (command == @selector(cancelOperation:)) {
+        if (control == _customSearchField) {
+            [self endCustomSearchEditing];
+            [self restoreSavedSearchUI];
+            return YES;
+        }
         if (control == _addPattern) {
             _addPattern.stringValue = @"";
             [self setError:nil];
@@ -759,7 +1064,7 @@ static NSButton *SLRowIconButton(NSString *symbol, NSString *label, NSString *id
 - (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)info row:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation {
     if (info.draggingSource != tableView) return NO;
     NSString *ruleID = [info.draggingPasteboard stringForType:SLRulePasteboardType];
-    if (!ruleID.length || ![self commitEdits]) return NO;
+    if (!ruleID.length || ![self commitRuleEdits]) return NO;
     NSArray<NSDictionary *> *reordered = SLMoveExternalLinkRule(_rules, ruleID, row);
     if (!reordered) return NO;
     _rules = [reordered mutableCopy];

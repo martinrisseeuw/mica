@@ -5,5 +5,6 @@
 @interface SLStartPage : NSView
 @property (readonly) NSTextField *address;
 - (void)setPinnedItems:(NSArray<NSDictionary *> *)items;
+- (void)setSearchEngineName:(NSString *)name;
 - (instancetype)initWithFrame:(NSRect)frame target:(id)target;
 @end

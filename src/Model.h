@@ -1,7 +1,21 @@
 #import <Foundation/Foundation.h>
 
+static NSString *const SLDefaultSearchEngineID = @"duckduckgo";
+static NSString *const SLCustomSearchEngineID = @"custom";
+// Ordered built-in search engines, each with "id", "name", and "url" (containing %s).
+NSArray<NSDictionary<NSString *, NSString *> *> *SLSearchEngines(void);
+// Validates and normalizes a custom http/https search URL template containing %s outside the authority.
+NSString *SLValidateCustomSearchURL(id value, NSString *__autoreleasing *errorOut);
+// Returns a valid built-in engine ID, "custom" when validCustomURL is valid, or the default engine ID.
+NSString *SLSanitizeSearchEngine(id engineID, id validCustomURL);
+// Returns the display label for the active search engine (preset name or concise custom host).
+NSString *SLSearchEngineName(NSString *engineID, NSString *customURL);
+// Builds a search URL for query using the configured engine (falling back to the default).
+NSString *SLSearchURL(NSString *query, NSString *engineID, NSString *customURL);
 // An empty string represents the native start page; nil rejects an unsafe URL.
 NSString *SLResolveAddress(NSString *input);
+// Like SLResolveAddress, using the configured search engine and optionally reporting whether input resolved to a search.
+NSString *SLResolveAddressWithSearch(NSString *input, NSString *engineID, NSString *customURL, BOOL *isSearchOut);
 // External app/Launch Services requests accept web URLs only, never internal pages or scripts.
 NSString *SLExternalWebURL(NSString *input);
 // Candidate for an explicitly confirmed app handoff, never ordinary navigation.

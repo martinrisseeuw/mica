@@ -53,7 +53,138 @@ BOOL SLAllowedNavigation(NSString *url) {
     NSString *scheme = [NSURLComponents componentsWithString:url].scheme.lowercaseString;
     return [scheme isEqual:@"http"] || [scheme isEqual:@"https"] || [url isEqual:@"about:blank"];
 }
+static NSString *FailRule(NSString *__autoreleasing *errorOut, NSString *message) {
+    if (errorOut) *errorOut = message;
+    return nil;
+}
+NSArray<NSDictionary<NSString *, NSString *> *> *SLSearchEngines(void) {
+    static NSArray<NSDictionary<NSString *, NSString *> *> *engines;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        engines = @[
+            @{@"id": @"duckduckgo", @"name": @"DuckDuckGo", @"url": @"https://duckduckgo.com/?q=%s"},
+            @{@"id": @"google", @"name": @"Google", @"url": @"https://www.google.com/search?q=%s"},
+            @{@"id": @"kagi", @"name": @"Kagi", @"url": @"https://kagi.com/search?q=%s"},
+            @{@"id": @"brave", @"name": @"Brave Search", @"url": @"https://search.brave.com/search?q=%s"},
+            @{@"id": @"ecosia", @"name": @"Ecosia", @"url": @"https://www.ecosia.org/search?q=%s"},
+            @{@"id": @"startpage", @"name": @"Startpage", @"url": @"https://www.startpage.com/sp/search?query=%s"},
+            @{@"id": @"qwant", @"name": @"Qwant", @"url": @"https://www.qwant.com/?q=%s"},
+            @{@"id": @"bing", @"name": @"Bing", @"url": @"https://www.bing.com/search?q=%s"}
+        ];
+    });
+    return engines;
+}
+NSString *SLValidateCustomSearchURL(id value, NSString *__autoreleasing *errorOut) {
+    if (errorOut) *errorOut = nil;
+    if (![value isKindOfClass:NSString.class]) return FailRule(errorOut, @"Enter a search URL containing %s.");
+    NSString *trimmed = [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!trimmed.length) return FailRule(errorOut, @"Enter a search URL containing %s.");
+    if (trimmed.length > 2048) return FailRule(errorOut, @"Search URLs must be 2048 characters or fewer.");
+    if ([trimmed rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+        return FailRule(errorOut, @"Search URLs can’t contain control characters.");
+    }
+    if ([trimmed rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) {
+        return FailRule(errorOut, @"Search URLs can’t contain spaces.");
+    }
+    if (![trimmed containsString:@"%s"]) return FailRule(errorOut, @"Include %s where the search query should go.");
+    NSString *lower = trimmed.lowercaseString;
+    NSString *schemePrefix = nil;
+    if ([lower hasPrefix:@"https://"]) schemePrefix = @"https://";
+    else if ([lower hasPrefix:@"http://"]) schemePrefix = @"http://";
+    else return FailRule(errorOut, @"Search URLs must start with http:// or https://.");
+    NSString *normalized = [schemePrefix stringByAppendingString:[trimmed substringFromIndex:schemePrefix.length]];
+    static NSCharacterSet *authorityEnd;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ authorityEnd = [NSCharacterSet characterSetWithCharactersInString:@"/?#"]; });
+    NSRange tail = [normalized rangeOfCharacterFromSet:authorityEnd options:0 range:NSMakeRange(schemePrefix.length, normalized.length - schemePrefix.length)];
+    NSUInteger authorityLimit = tail.location == NSNotFound ? normalized.length : tail.location;
+    NSString *authority = [normalized substringWithRange:NSMakeRange(schemePrefix.length, authorityLimit - schemePrefix.length)];
+    if ([authority containsString:@"%s"]) return FailRule(errorOut, @"Put %s in the path or query, not the host name.");
+    if ([authority containsString:@"@"]) return FailRule(errorOut, @"Search URLs can’t include a username or password.");
+    if ([authority containsString:@"\x5c"] || [authority containsString:@"%"]) return FailRule(errorOut, @"Enter a valid http or https search URL.");
+    NSString *sample = [normalized stringByReplacingOccurrencesOfString:@"%s" withString:@"searchlightquery"];
+    NSRange search = NSMakeRange(0, sample.length);
+    while (search.length) {
+        NSRange pct = [sample rangeOfString:@"%" options:0 range:search];
+        if (pct.location == NSNotFound) break;
+        if (pct.location + 2 >= sample.length) return FailRule(errorOut, @"Enter a valid http or https search URL.");
+        unichar h1 = [sample characterAtIndex:pct.location + 1], h2 = [sample characterAtIndex:pct.location + 2];
+        BOOL hex1 = (h1 >= '0' && h1 <= '9') || (h1 >= 'a' && h1 <= 'f') || (h1 >= 'A' && h1 <= 'F');
+        BOOL hex2 = (h2 >= '0' && h2 <= '9') || (h2 >= 'a' && h2 <= 'f') || (h2 >= 'A' && h2 <= 'F');
+        if (!hex1 || !hex2) return FailRule(errorOut, @"Enter a valid http or https search URL.");
+        search = NSMakeRange(pct.location + 3, sample.length - (pct.location + 3));
+    }
+    NSURLComponents *parts = [NSURLComponents componentsWithString:sample];
+    if (!parts || !parts.URL || !parts.host.length) return FailRule(errorOut, @"Enter a valid http or https search URL.");
+    if (parts.user || parts.password) return FailRule(errorOut, @"Search URLs can’t include a username or password.");
+    if (parts.port && (parts.port.integerValue < 1 || parts.port.integerValue > 65535)) {
+        return FailRule(errorOut, @"Enter a valid http or https search URL.");
+    }
+    if (![@[@"http", @"https"] containsObject:parts.scheme.lowercaseString ?: @""]) {
+        return FailRule(errorOut, @"Search URLs must start with http:// or https://.");
+    }
+    return normalized;
+}
+NSString *SLSanitizeSearchEngine(id engineID, id validCustomURL) {
+    if (![engineID isKindOfClass:NSString.class]) return SLDefaultSearchEngineID;
+    NSString *candidate = (NSString *)engineID;
+    for (NSDictionary<NSString *, NSString *> *engine in SLSearchEngines()) {
+        if ([engine[@"id"] isEqual:candidate]) return engine[@"id"];
+    }
+    if ([candidate isEqual:SLCustomSearchEngineID] && SLValidateCustomSearchURL(validCustomURL, nil).length) {
+        return SLCustomSearchEngineID;
+    }
+    return SLDefaultSearchEngineID;
+}
+static NSString *SLSearchTemplate(NSString *engineID, NSString *customURL) {
+    NSString *validCustom = SLValidateCustomSearchURL(customURL, nil) ?: @"";
+    NSString *cleanID = SLSanitizeSearchEngine(engineID, validCustom);
+    if ([cleanID isEqual:SLCustomSearchEngineID]) return validCustom;
+    for (NSDictionary<NSString *, NSString *> *engine in SLSearchEngines()) {
+        if ([engine[@"id"] isEqual:cleanID]) return engine[@"url"];
+    }
+    return @"https://duckduckgo.com/?q=%s";
+}
+NSString *SLSearchEngineName(NSString *engineID, NSString *customURL) {
+    NSString *validCustom = SLValidateCustomSearchURL(customURL, nil) ?: @"";
+    NSString *cleanID = SLSanitizeSearchEngine(engineID, validCustom);
+    for (NSDictionary<NSString *, NSString *> *engine in SLSearchEngines()) {
+        if ([engine[@"id"] isEqual:cleanID]) return engine[@"name"];
+    }
+    NSURLComponents *parts = [NSURLComponents componentsWithString:[validCustom stringByReplacingOccurrencesOfString:@"%s" withString:@"query"]];
+    NSString *host = parts.host.lowercaseString ?: @"";
+    if ([host hasPrefix:@"www."] && host.length > 4) host = [host substringFromIndex:4];
+    if (parts.port) {
+        NSString *scheme = parts.scheme.lowercaseString;
+        NSInteger port = parts.port.integerValue;
+        BOOL defaultPort = ([scheme isEqual:@"http"] && port == 80) || ([scheme isEqual:@"https"] && port == 443);
+        if (!defaultPort) {
+            BOOL bracketed = [host hasPrefix:@"["] && [host hasSuffix:@"]"];
+            NSString *formatted = ([host containsString:@":"] && !bracketed) ? [NSString stringWithFormat:@"[%@]", host] : host;
+            host = [NSString stringWithFormat:@"%@:%ld", formatted, (long)port];
+        }
+    }
+    return (host.length && host.length <= 32) ? host : @"Custom search";
+}
+NSString *SLSearchURL(NSString *query, NSString *engineID, NSString *customURL) {
+    if (![query isKindOfClass:NSString.class]) return nil;
+    NSString *trimmed = [query stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!trimmed.length) return nil;
+    static NSCharacterSet *unreserved;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        unreserved = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    });
+    NSString *encoded = [trimmed stringByAddingPercentEncodingWithAllowedCharacters:unreserved];
+    if (!encoded) return nil;
+    NSString *expanded = [SLSearchTemplate(engineID, customURL) stringByReplacingOccurrencesOfString:@"%s" withString:encoded];
+    return [NSURLComponents componentsWithString:expanded].URL.absoluteString ?: expanded;
+}
 NSString *SLResolveAddress(NSString *input) {
+    return SLResolveAddressWithSearch(input, SLDefaultSearchEngineID, nil, nil);
+}
+NSString *SLResolveAddressWithSearch(NSString *input, NSString *engineID, NSString *customURL, BOOL *isSearchOut) {
+    if (isSearchOut) *isSearchOut = NO;
     if (![input isKindOfClass:NSString.class]) return nil;
     NSString *value = [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (SLIsExtensionsPage(SLPublicURL(value))) return SLPublicURL(value);
@@ -75,9 +206,8 @@ NSString *SLResolveAddress(NSString *input) {
         NSURLComponents *parts = [NSURLComponents componentsWithString:url];
         if (parts.host.length) return parts.URL.absoluteString;
     }
-    NSURLComponents *search = [NSURLComponents componentsWithString:@"https://duckduckgo.com/"];
-    search.queryItems = @[[NSURLQueryItem queryItemWithName:@"q" value:value]];
-    return search.URL.absoluteString;
+    if (isSearchOut) *isSearchOut = YES;
+    return SLSearchURL(value, engineID, customURL);
 }
 static double ClampedDimension(id value, double fallback, double minimum, double maximum) {
     if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value)==CFBooleanGetTypeID()) return fallback;
@@ -161,10 +291,6 @@ NSString *SLNextTabAfterClose(NSArray<NSString *> *recentIDs, NSArray<NSString *
 }
 static BOOL ValidID(id value) {
     return [value isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:value] != nil;
-}
-static NSString *FailRule(NSString *__autoreleasing *errorOut, NSString *message) {
-    if (errorOut) *errorOut = message;
-    return nil;
 }
 NSString *SLValidateExternalLinkPattern(id pattern, id mode, NSString *__autoreleasing *errorOut) {
     if (errorOut) *errorOut = nil;
@@ -301,7 +427,7 @@ NSArray<NSDictionary *> *SLMoveExternalLinkRule(NSArray<NSDictionary *> *rules, 
 }
 NSDictionary *SLDefaultSession(void) {
     NSString *space = SLNewID(), *tab = SLNewID();
-    return @{@"version": @1, @"activeSpace": space, @"sidebarVisible": @YES, @"sidebarWidth":@216, @"adblockEnabled": @YES, @"adblockPausedHosts": @[], @"externalLinkRules": @[], @"devToolsPosition": @"bottom", @"devToolsWidth": @420, @"devToolsHeight": @340,
+    return @{@"version": @1, @"activeSpace": space, @"sidebarVisible": @YES, @"sidebarWidth":@216, @"adblockEnabled": @YES, @"adblockPausedHosts": @[], @"searchEngine": SLDefaultSearchEngineID, @"customSearchURL": @"", @"externalLinkRules": @[], @"devToolsPosition": @"bottom", @"devToolsWidth": @420, @"devToolsHeight": @340,
       @"spaces": @[@{@"id": space, @"name": @"Development", @"activeTab": tab, @"folders":@[],
         @"tabs": @[@{@"id": tab, @"title": @"New tab", @"url": @"", @"pinned": @NO}]}]};
 }
@@ -372,8 +498,10 @@ NSDictionary *SLReadSession(NSString *path) {
         if (hosts.count>=1000) break;
         if ([host isKindOfClass:NSString.class] && [host length]<254 && [host length]>0 && [[NSURLComponents componentsWithString:[@"https://" stringByAppendingString:host]].host.lowercaseString isEqual:host]) [hosts addObject:host];
     }
+    NSString *customSearchURL = SLValidateCustomSearchURL(state[@"customSearchURL"], nil) ?: @"";
+    NSString *searchEngine = SLSanitizeSearchEngine(state[@"searchEngine"], customSearchURL);
     NSArray *externalLinkRules = SLSanitizeExternalLinkRules(state[@"externalLinkRules"], spaceIDs, ids);
-    return @{@"version":@1, @"spaces":spaces, @"activeSpace":active, @"sidebarVisible":@(sidebar), @"sidebarWidth":@(SLSidebarWidth(state[@"sidebarWidth"])), @"adblockEnabled":@(shield), @"adblockPausedHosts":hosts, @"externalLinkRules":externalLinkRules, @"devToolsPosition":position, @"devToolsWidth":@(SLDevToolsWidth(state[@"devToolsWidth"])), @"devToolsHeight":@(SLDevToolsHeight(state[@"devToolsHeight"]))};
+    return @{@"version":@1, @"spaces":spaces, @"activeSpace":active, @"sidebarVisible":@(sidebar), @"sidebarWidth":@(SLSidebarWidth(state[@"sidebarWidth"])), @"adblockEnabled":@(shield), @"adblockPausedHosts":hosts, @"searchEngine":searchEngine, @"customSearchURL":customSearchURL, @"externalLinkRules":externalLinkRules, @"devToolsPosition":position, @"devToolsWidth":@(SLDevToolsWidth(state[@"devToolsWidth"])), @"devToolsHeight":@(SLDevToolsHeight(state[@"devToolsHeight"]))};
 }
 BOOL SLWriteSession(NSDictionary *state, NSString *path, NSError **error) {
     if (![[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:error]) return NO;

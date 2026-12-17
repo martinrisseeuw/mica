@@ -41,7 +41,52 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert([SLResolveAddress(@"[::1]:8080") isEqual:@"http://[::1]:8080"]);
     assert([SLResolveAddress(@"example.com") isEqual:@"https://example.com"]);
     assert([SLResolveAddress(@" https://example.com/a ") isEqual:@"https://example.com/a"]);
-    assert([SLResolveAddress(@"CSS grid layout") hasPrefix:@"https://duckduckgo.com/?q=CSS%20grid%20layout"]);
+    assert([SLResolveAddress(@"CSS grid layout") isEqual:@"https://duckduckgo.com/?q=CSS%20grid%20layout"]);
+    // Search engines, custom URL validation, encoding, and resolution flag.
+    NSArray<NSDictionary<NSString *, NSString *> *> *engines=SLSearchEngines();
+    NSMutableSet<NSString *> *engineIDs=[NSMutableSet set];
+    for (NSDictionary<NSString *, NSString *> *engine in engines) {
+        assert(engine[@"id"].length && ![engineIDs containsObject:engine[@"id"]]);
+        assert(engine[@"name"].length);
+        assert(SLValidateCustomSearchURL(engine[@"url"],nil)!=nil);
+        [engineIDs addObject:engine[@"id"]];
+    }
+    for (NSString *expectedID in @[@"duckduckgo",@"google",@"kagi",@"brave",@"ecosia",@"startpage",@"qwant",@"bing"]) assert([engineIDs containsObject:expectedID]);
+    BOOL isSearch=NO;
+    assert([SLResolveAddressWithSearch(@"CSS grid layout",@"google",nil,&isSearch) isEqual:@"https://www.google.com/search?q=CSS%20grid%20layout"] && isSearch);
+    assert([SLResolveAddressWithSearch(@"CSS grid layout",@"startpage",nil,&isSearch) isEqual:@"https://www.startpage.com/sp/search?query=CSS%20grid%20layout"] && isSearch);
+    assert([SLResolveAddressWithSearch(@"c++ & a=b/c?d#e 100%",@"kagi",nil,&isSearch) isEqual:@"https://kagi.com/search?q=c%2B%2B%20%26%20a%3Db%2Fc%3Fd%23e%20100%25"] && isSearch);
+    assert([SLResolveAddressWithSearch(@"https://duckduckgo.com/?q=CSS",@"duckduckgo",nil,&isSearch) isEqual:@"https://duckduckgo.com/?q=CSS"] && !isSearch);
+    assert([SLResolveAddressWithSearch(@"https://www.google.com/search?q=CSS",@"google",nil,&isSearch) isEqual:@"https://www.google.com/search?q=CSS"] && !isSearch);
+    assert([SLResolveAddressWithSearch(@"localhost:3000",@"google",nil,&isSearch) isEqual:@"http://localhost:3000"] && !isSearch);
+    assert([SLResolveAddressWithSearch(@"example.com",@"google",nil,&isSearch) isEqual:@"https://example.com"] && !isSearch);
+    assert([SLResolveAddressWithSearch(@"dora://newtab",@"google",nil,&isSearch) isEqual:@""] && !isSearch);
+    assert(SLResolveAddressWithSearch(@"javascript:alert(1)",@"google",nil,&isSearch)==nil && !isSearch);
+    assert([SLResolveAddressWithSearch(@"hello world",@"custom",@"https://searx.example.com/search?q=%s&lang=en",&isSearch) isEqual:@"https://searx.example.com/search?q=hello%20world&lang=en"] && isSearch);
+    assert([SLResolveAddressWithSearch(@"a/b?c#d",@"custom",@"https://en.wikipedia.org/wiki/Special:Search/%s",&isSearch) isEqual:@"https://en.wikipedia.org/wiki/Special:Search/a%2Fb%3Fc%23d"] && isSearch);
+    assert([SLResolveAddressWithSearch(@"hi",@"custom",@"https://example.com/#q=%s",&isSearch) isEqual:@"https://example.com/#q=hi"] && isSearch);
+    assert([SLResolveAddressWithSearch(@"hi",@"custom",@"https://example.com/?a=%s&b=%s",&isSearch) isEqual:@"https://example.com/?a=hi&b=hi"] && isSearch);
+    assert([SLResolveAddressWithSearch(@"hi",@"custom",nil,&isSearch) isEqual:@"https://duckduckgo.com/?q=hi"] && isSearch);
+    assert([SLResolveAddressWithSearch(@"hi",@"unknown",nil,&isSearch) isEqual:@"https://duckduckgo.com/?q=hi"] && isSearch);
+    assert(SLSearchURL(@"   ",@"google",nil)==nil && SLSearchURL(nil,@"google",nil)==nil);
+    NSString *searchErr=nil;
+    assert([SLValidateCustomSearchURL(@"  HTTPS://Example.com/search?q=%s  ",&searchErr) isEqual:@"https://Example.com/search?q=%s"] && searchErr==nil);
+    assert([SLValidateCustomSearchURL(@"HTTP://localhost:8080/search?q=%s",&searchErr) isEqual:@"http://localhost:8080/search?q=%s"] && searchErr==nil);
+    assert([SLValidateCustomSearchURL(@"http://[::1]:8080/search?q=%s",&searchErr) isEqual:@"http://[::1]:8080/search?q=%s"] && searchErr==nil);
+    assert([SLValidateCustomSearchURL(@"https://example.com?q=%s",&searchErr) isEqual:@"https://example.com?q=%s"] && searchErr==nil);
+    NSString *longSearch=[@"https://example.com/search?q=%s&p=" stringByPaddingToLength:2049 withString:@"a" startingAtIndex:0];
+    for (id bad in @[NSNull.null,@"",@"   ",@"https://example.com/",@"https://example.com/?q=%S",@"https://example.com/?q=%%s",@"https://%s.example.com/",@"https://example.com:%s/",@"https://user:pass@example.com/?q=%s",@"https://user@example.com/?q=%s",@"https:///?q=%s",@"https://?q=%s",@"javascript:alert('%s')",@"file:///tmp/%s",@"data:text/html,%s",@"ftp://example.com/?q=%s",@"dora://extensions/?q=%s",@"https://example.com/?q=a %s",@"https://example.com/?q=a\n%s",@"https://example.com/%ZZ?q=%s",@"https://example.com:99999/?q=%s",@"https://example.com:0/?q=%s",@"https://example.com\\@evil.com/?q=%s",@"https://example.com\\evil.com/?q=%s",@"https://exa%20mple.com/?q=%s",longSearch]) {
+        searchErr=nil;
+        assert(SLValidateCustomSearchURL(bad==NSNull.null?nil:bad,&searchErr)==nil && searchErr.length>0);
+    }
+    assert([SLSearchEngineName(@"duckduckgo",nil) isEqual:@"DuckDuckGo"]);
+    assert([SLSearchEngineName(@"brave",nil) isEqual:@"Brave Search"]);
+    assert([SLSearchEngineName(@"custom",@"https://www.searx.example/search?q=%s") isEqual:@"searx.example"]);
+    assert([SLSearchEngineName(@"custom",@"http://localhost:8080/search?q=%s") isEqual:@"localhost:8080"]);
+    assert([SLSearchEngineName(@"custom",@"https://example.com:443/search?q=%s") isEqual:@"example.com"]);
+    assert([SLSearchEngineName(@"custom",@"https://a-very-long-subdomain-name.example.com/search?q=%s") isEqual:@"Custom search"]);
+    assert([SLSearchEngineName(@"custom",@"invalid") isEqual:@"DuckDuckGo"]);
+    assert([SLSearchEngineName(@"missing",nil) isEqual:@"DuckDuckGo"]);
     assert(SLResolveAddress(@"javascript:alert(1)")==nil);
     assert(SLResolveAddress(@"file:///etc/passwd")==nil);
     assert(SLResolveAddress(@"data:text/html,test")==nil);
@@ -259,6 +304,41 @@ int main(int argc, char **argv) { @autoreleasepool {
     [ruleSession removeObjectForKey:@"externalLinkRules"];
     assert(SLWriteSession(ruleSession,path,nil));
     assert([SLReadSession(path)[@"externalLinkRules"] isEqual:@[]]);
+    // Search engine persistence and sanitization in SLReadSession.
+    NSMutableDictionary *searchSession=[initial mutableCopy];
+    assert([searchSession[@"searchEngine"] isEqual:@"duckduckgo"] && [searchSession[@"customSearchURL"] isEqual:@""]);
+    searchSession[@"searchEngine"]=@"google";
+    assert(SLWriteSession(searchSession,path,nil));
+    assert([SLReadSession(path)[@"searchEngine"] isEqual:@"google"]);
+    searchSession[@"searchEngine"]=@"custom";
+    searchSession[@"customSearchURL"]=@"HTTPS://searx.example/search?q=%s";
+    assert(SLWriteSession(searchSession,path,nil));
+    NSDictionary *loadedSearch=SLReadSession(path);
+    assert([loadedSearch[@"searchEngine"] isEqual:@"custom"] && [loadedSearch[@"customSearchURL"] isEqual:@"https://searx.example/search?q=%s"]);
+    searchSession[@"searchEngine"]=@"kagi";
+    assert(SLWriteSession(searchSession,path,nil));
+    loadedSearch=SLReadSession(path);
+    assert([loadedSearch[@"searchEngine"] isEqual:@"kagi"] && [loadedSearch[@"customSearchURL"] isEqual:@"https://searx.example/search?q=%s"]);
+    searchSession[@"searchEngine"]=@"custom";
+    searchSession[@"customSearchURL"]=@"javascript:alert('%s')";
+    assert(SLWriteSession(searchSession,path,nil));
+    loadedSearch=SLReadSession(path);
+    assert([loadedSearch[@"searchEngine"] isEqual:@"duckduckgo"] && [loadedSearch[@"customSearchURL"] isEqual:@""]);
+    searchSession[@"searchEngine"]=@"kagi";
+    searchSession[@"customSearchURL"]=@"https://no-placeholder.example/";
+    assert(SLWriteSession(searchSession,path,nil));
+    loadedSearch=SLReadSession(path);
+    assert([loadedSearch[@"searchEngine"] isEqual:@"kagi"] && [loadedSearch[@"customSearchURL"] isEqual:@""]);
+    for (id badEngine in @[@"unknown",@"",@123,NSNull.null]) {
+        searchSession[@"searchEngine"]=badEngine;
+        assert(SLWriteSession(searchSession,path,nil));
+        assert([SLReadSession(path)[@"searchEngine"] isEqual:@"duckduckgo"]);
+    }
+    [searchSession removeObjectForKey:@"searchEngine"];
+    [searchSession removeObjectForKey:@"customSearchURL"];
+    assert(SLWriteSession(searchSession,path,nil));
+    loadedSearch=SLReadSession(path);
+    assert([loadedSearch[@"searchEngine"] isEqual:@"duckduckgo"] && [loadedSearch[@"customSearchURL"] isEqual:@""]);
     [@"broken json" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
     assert([SLReadSession(path)[@"spaces"] count]==1);
     NSDictionary *malformed=@{@"spaces":@[@{@"id":@"../../escape",@"tabs":@[]}]};

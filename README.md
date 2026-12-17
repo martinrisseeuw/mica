@@ -33,7 +33,7 @@ archive signatures are verified before extraction. An installation older than
 ## Included
 
 - Real Chromium pages and Chrome DevTools docked at the bottom by default, with saved bottom, right, left, or separate-window placement. DevTools' own Dock side controls and Dora's menu stay synchronized. Includes Inspect Element.
-- On-demand address/search editor with localhost, ports, IPv4/IPv6 loopback, HTTPS URLs, and DuckDuckGo search. Click the selected sidebar tab or press Command-L to open it with the complete URL selected, including paths, query parameters, and fragments. Click again to edit part of it; Copy link copies the current page URL. Return opens the edited address in the same tab, and Escape or clicking outside dismisses the editor. Local history suggests URLs and titles per space, selects an inline completion, and switches to an existing tab when possible.
+- On-demand address/search editor with localhost, ports, IPv4/IPv6 loopback, HTTPS URLs, and configurable web search (DuckDuckGo by default; switchable in **Dora → Settings…** (`⌘,`) to Google, Kagi, Brave Search, Ecosia, Startpage, Qwant, Bing, or a custom `http`/`https` URL template containing `%s`). Click the selected sidebar tab or press Command-L to open it with the complete URL selected, including paths, query parameters, and fragments. Click again to edit part of it; Copy link copies the current page URL. Return opens the edited address in the same tab, and Escape or clicking outside dismisses the editor. Local history suggests URLs and titles per space, selects an inline completion, and switches to an existing tab when possible.
 - Minimal light sidebar from the [Paper design](https://app.paper.design/file/01M893AJRGZKRCEM7YG87V6Q5R/p-1-0): named pinned rows and collapsible folders above a divider, regular tabs below, favicon icons, active/hover close buttons, duplicate/reopen/close, and manual tab unloading.
 - Default-on ad and tracker blocking, with per-site pause in the Privacy menu.
 - A native, minimal start page from Paper: Dora wordmark and mark, large focused search field, up to six pins from the current space, and keyboard hints. Pin shortcuts select the existing saved tab without creating a duplicate. New Tab reuses the current space's empty tab, including after session restoration.
@@ -68,7 +68,7 @@ Every placement uses Chromium’s bundled DevTools frontend and CEF’s native p
 
 | Shortcut | Action |
 | --- | --- |
-| ⌘, | Settings (link rules) |
+| ⌘, | Settings (search engine and link rules) |
 | ⌘L | Address/search |
 | ⌘T | New tab |
 | ⌘W | Close tab; unload a pin |

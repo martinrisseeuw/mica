@@ -10,6 +10,7 @@
 @property NSButton *goButton;
 @property NSRect searchRect;
 @property NSPoint contentOrigin;
+@property (nonatomic, copy) NSString *searchEngineName;
 @end
 
 @implementation SLStartPage
@@ -62,6 +63,13 @@
         [buttons addObject:button]; [self addSubview:button];
     }
     _shortcuts=buttons; self.needsLayout=YES;
+}
+- (void)setSearchEngineName:(NSString *)name {
+    if (_searchEngineName==name || [_searchEngineName isEqual:name]) return;
+    _searchEngineName=[name copy];
+    NSString *placeholder=name.length?[NSString stringWithFormat:@"Search %@ or enter a URL",name]:@"Search or enter a URL";
+    _address.placeholderAttributedString=[[NSAttributedString alloc] initWithString:placeholder attributes:@{NSForegroundColorAttributeName:SLThemeColor(SLSecondaryText),NSFontAttributeName:_address.font}];
+    _address.accessibilityLabel=placeholder;
 }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
 - (BOOL)isFlipped { return YES; }
