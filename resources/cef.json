@@ -1,0 +1,12 @@
+{
+  "version": "158.0.6+g23f1736+chromium-158.0.8127.89",
+  "commit": "23f1736e2d5e65155607a588e09ab3efd254dd38",
+  "branch": "8127",
+  "archive": "cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_macosarm64_minimal.tar.bz2",
+  "archiveSHA1": "63faae7ccd6a497430c06d26b17c4cac20dca387",
+  "automateSHA256": "94d3ddd1e0d35482132f45dc101a593c9371b6eb2d8ff4af6cfe2734d2e48c6a",
+  "codecBuild": {
+    "minimumFreeBytes": 200000000000,
+    "gnDefines": "is_official_build=true is_debug=false symbol_level=0 proprietary_codecs=true ffmpeg_branding=Chrome"
+  }
+}

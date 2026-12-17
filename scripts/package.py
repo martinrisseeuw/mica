@@ -31,6 +31,31 @@ def identity(value):
     return matches[0][0]
 
 
+def built_cef_root():
+    """Package the engine selected by CMake, including an explicit codec build."""
+    cache = ROOT / 'build/CMakeCache.txt'
+    if not cache.is_file():
+        raise ValueError('CMake cache is missing; run scripts/build.sh first.')
+    entries = {}
+    for line in cache.read_text().splitlines():
+        if line and not line.startswith(('#', '//')) and '=' in line and ':' in line.split('=', 1)[0]:
+            key, value = line.split('=', 1)
+            entries[key.split(':', 1)[0]] = value
+    if not entries.get('CMAKE_HOME_DIRECTORY') or pathlib.Path(entries['CMAKE_HOME_DIRECTORY']).resolve() != ROOT.resolve():
+        raise ValueError('CMake cache does not belong to this source tree; run scripts/build.sh first.')
+    if not entries.get('CEF_ROOT'):
+        raise ValueError('CMake cache has no CEF_ROOT; run scripts/build.sh first.')
+    path = pathlib.Path(entries['CEF_ROOT']).expanduser().resolve()
+    version_header = path / 'include/cef_version.h'
+    if not version_header.is_file():
+        raise ValueError(f'Selected CEF_ROOT is missing include/cef_version.h: {path}')
+    config = json.loads((ROOT / 'resources/cef.json').read_text())
+    header = version_header.read_text()
+    if f'#define CEF_COMMIT_HASH "{config["commit"]}"' not in header:
+        raise ValueError('Selected CEF revision differs from resources/cef.json; rebuild with the pinned engine.')
+    return path
+
+
 def write_plist(path, name, identifier, helper=False):
     info = dict(CFBundleExecutable=name, CFBundleName=name, CFBundleDisplayName=name,
                 CFBundleIdentifier=identifier, CFBundleVersion=BUILD, CFBundleShortVersionString=VERSION,
@@ -52,13 +77,14 @@ def write_plist(path, name, identifier, helper=False):
 
 
 def assemble(app, signing_identity):
+    cef_root = built_cef_root()
     contents = app / 'Contents'
     for directory in ('MacOS', 'Resources', 'Frameworks'):
         (contents / directory).mkdir(parents=True)
     shutil.copy2(ROOT / 'build/Dora', contents / 'MacOS/Dora')
     write_plist(contents / 'Info.plist', 'Dora', BUNDLE_ID)
     framework = contents / 'Frameworks/Chromium Embedded Framework.framework'
-    shutil.copytree(ROOT / 'vendor/cef/Release' / framework.name, framework, symlinks=True)
+    shutil.copytree(cef_root / 'Release' / framework.name, framework, symlinks=True)
     sparkle = contents / 'Frameworks/Sparkle.framework'
     shutil.copytree(ROOT / 'vendor/sparkle/Sparkle.framework', sparkle, symlinks=True)
     helpers = []
@@ -71,7 +97,12 @@ def assemble(app, signing_identity):
         write_plist(helper / 'Contents/Info.plist', name, BUNDLE_ID + '.helper' + bundle_suffix, True)
         helpers.append((helper, role))
     for name in ('LICENSE.txt', 'CREDITS.html'):
-        shutil.copy2(ROOT / 'vendor/cef' / name, contents / 'Resources' / name)
+        shutil.copy2(cef_root / name, contents / 'Resources' / name)
+    for provenance_name in ('dora-codec-build.json', 'mica-codec-build.json'):
+        provenance = cef_root / provenance_name
+        if provenance.is_file():
+            shutil.copy2(provenance, contents / 'Resources' / provenance.name)
+            break
     shutil.copy2(ROOT / 'LICENSE', contents / 'Resources/LICENSE-Dora.txt')
     shutil.copy2(ROOT / 'vendor/sparkle/LICENSE', contents / 'Resources/LICENSE-Sparkle.txt')
     shutil.copy2(ROOT / 'vendor/leveldb-1.23/LICENSE', contents / 'Resources/LICENSE-LevelDB.txt')
@@ -150,4 +181,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except ValueError as error:
+        raise SystemExit(str(error))

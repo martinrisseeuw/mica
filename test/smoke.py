@@ -3,14 +3,38 @@
 import argparse, http.server, json, os, pathlib, subprocess, tempfile, threading, struct, zlib, shutil
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--chrome-only', action='store_true', help='Run sidebar, address editor, appearance, and width restoration checks only')
+parser.add_argument('--capabilities', action='store_true', help='Audit media codecs and web features in the actual Dora engine')
+parser.add_argument('--require-h264', action='store_true', help='With --capabilities, fail unless H.264/AAC playback works')
 options = parser.parse_args()
-suite = 'chrome' if options.chrome_only else 'smoke'
+if options.require_h264 and not options.capabilities:
+    parser.error('--require-h264 requires --capabilities')
+if options.capabilities:
+    options.chrome_only = True
+suite = 'capabilities' if options.capabilities else ('chrome' if options.chrome_only else 'smoke')
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+capabilities = []
 def png_chunk(kind, data):
     return struct.pack('!I', len(data))+kind+data+struct.pack('!I', zlib.crc32(kind+data))
 ICON = b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('!2I5B', 16,16,8,2,0,0,0)) + png_chunk(b'IDAT',zlib.compress((b'\0'+b'\x42\xb8\x83'*16)*16)) + png_chunk(b'IEND',b'')
 class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            self.send_error(400); return
+        if not options.capabilities or self.path != '/capabilities-report' or not 0 < size < 65536:
+            self.send_error(400); return
+        capabilities.append(json.loads(self.rfile.read(size)))
+        self.send_response(204); self.end_headers()
     def do_GET(self):
+        if options.capabilities and self.path in ('/capabilities.js','/probe-worker.js','/media/h264-aac.mp4','/media/vp9-opus.webm'):
+            if self.path == '/probe-worker.js':
+                body = b'self.addEventListener("activate",event=>event.waitUntil(self.clients.claim()));'
+                kind = 'application/javascript'
+            else:
+                body = (ROOT / 'test/fixtures' / self.path.lstrip('/')).read_bytes()
+                kind = 'application/javascript' if self.path.endswith('.js') else ('video/mp4' if self.path.endswith('.mp4') else 'video/webm')
+            self.send_response(200); self.send_header('Content-Type',kind); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
         if self.path.startswith('/extension-package.crx'):
             body=b'Cr24'+b'\0'*12
             self.send_response(200);self.send_header('Content-Type','application/x-chrome-extension');self.send_header('Content-Disposition','attachment; filename="fixture.crx"');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
@@ -25,6 +49,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path.startswith('/check-cookie'):
             title = 'Cookie present' if 'space=development' in self.headers.get('Cookie', '') else 'Cookie absent'
         body = f'<!doctype html><title>{title}</title><link rel="icon" href="/favicon.png"><h1>{title}</h1><p>This fixture checks native Chromium browsing.</p><a href="/second">Next page</a><input placeholder="Type here">'.encode()
+        if options.capabilities and self.path.startswith('/docs/'):
+            body += b'<script src="/capabilities.js"></script>'
         if self.path.startswith('/shield'):
             body = f"""<!doctype html><title>Shield checking</title>
               <div class="ad-slot">Advertisement</div><div class="address">Useful content</div>
@@ -59,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix='searchlight-smoke-') as directory:
     env.pop('MICA_PROFILE', None)  # The test must never inherit a real profile override.
     env['SEARCHLIGHT_SMOKE_CHROME_ONLY'] = '1' if options.chrome_only else '0'
     results = []
-    for phase in ['initial', 'restore']:
+    for phase in (['initial'] if options.capabilities else ['initial', 'restore']):
         result.unlink(missing_ok=True)
         if phase == 'restore':
             env['SEARCHLIGHT_SMOKE_RESTORE'] = '1'
@@ -84,3 +110,25 @@ with tempfile.TemporaryDirectory(prefix='searchlight-smoke-') as directory:
         if not payload['passed'] or code:
             raise SystemExit(1)
 server.shutdown()
+if options.capabilities:
+    report = capabilities[-1] if capabilities else {'probeError':'The browser did not return a capability report'}
+    failures = []
+    if report.get('probeError'):
+        failures.append(report['probeError'])
+    else:
+        if report['playback']['vp9_opus']['state'] != 'playing':
+            failures.append('The VP9/Opus playback control failed')
+        if options.require_h264 and (
+            not report['codecs']['h264']
+            or not report['codecs']['aac']
+            or not report['mediaSource']['h264']
+            or not report['mediaSource']['aac']
+            or report['playback']['h264_aac']['state'] != 'playing'
+        ):
+            failures.append('H.264/AAC playback is unavailable in this engine')
+    report['requiredH264'] = options.require_h264
+    report['failures'] = failures
+    (artifact / 'web-capabilities.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(json.dumps(report, indent=2))
+    if failures:
+        raise SystemExit('; '.join(failures) + '; see artifacts/web-capabilities.json')

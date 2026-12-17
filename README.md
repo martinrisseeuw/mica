@@ -184,7 +184,9 @@ Current engine: CEF `158.0.6+g23f1736`, Chromium `158.0.8127.89`. CEF is bundled
 
 ```sh
 .tools/python/bin/ctest --test-dir build --output-on-failure
+python3 test/build_tools_test.py
 python3 test/smoke.py
+python3 test/smoke.py --capabilities
 python3 test/find.py
 python3 test/app_links.py
 python3 test/extension_import.py
@@ -217,7 +219,54 @@ To preserve existing profiles, sessions, Keychain items, and Sparkle updates acr
 
 Chromium's subprocess sandbox and TLS validation remain enabled. New profiles use **Mica Safe Storage**; existing profiles retain **Searchlight Safe Storage** so encrypted data stays readable. Ad-hoc rebuilds change code identity and can trigger repeated Keychain authorization. Developer ID signed builds with a stable bundle identifier and team preserve signing identity across updates. The first transition to Mica may still ask for access once. Tests use a disposable profile and mock Keychain, never the user's normal profile.
 
-This is a developer preview. Sync, built-in password management, private spaces, and a complete downloads library are not implemented. Update the pinned CEF release, rebuild, and publish a signed release for engine security fixes.
+This is a developer preview. Sync, built-in password management, private spaces, and a complete downloads library are not implemented. Update the pinned CEF release in `resources/cef.json`, rebuild, and publish a signed release for engine security fixes.
+
+## Media codecs and compatibility
+
+The default official CEF engine does not support H.264, AAC, HEVC, or
+AC-3/E-AC-3. An MP4 container can still be supported when it contains another
+codec, such as AV1. Widevine-protected streaming is a separate missing feature;
+enabling proprietary codecs does not bundle a DRM module. See the
+[measured compatibility report](resources/compatibility.md) for tested features
+and gaps that still need manual testing.
+
+Audit the actual packaged browser with a disposable localhost profile:
+
+```sh
+python3 test/smoke.py --capabilities
+python3 test/smoke.py --capabilities --require-h264
+python3 test/build_tools_test.py
+```
+
+The first command records available and missing features in
+`artifacts/web-capabilities.json`. The second is a playback gate: it fails unless
+the browser advertises H.264/AAC for both media elements and `MediaSource` and
+plays the synthetic H.264/AAC fixture, with VP9/Opus as a positive control. It
+does not grant device permissions or access a real profile.
+
+To build the pinned engine with proprietary codecs enabled, use an Apple Silicon
+Mac with at least 16 GB RAM, a compatible Xcode, and **200 GB free on the build
+volume**:
+
+```sh
+python3 scripts/build_cef.py --work-dir /Volumes/BuildDisk/dora-cef --plan
+python3 scripts/build_cef.py --work-dir /Volumes/BuildDisk/dora-cef
+```
+
+The script verifies the pinned upstream `automate-git.py` SHA-256 and builds the
+CEF revision in `resources/cef.json` with
+`proprietary_codecs=true ffmpeg_branding=Chrome` (which on Chromium 158 macOS
+also turns on hardware HEVC via VideoToolbox, HLS demuxing, and MSE MPEG-2 TS by
+default). It checks free space before downloading Chromium and leaves the
+default engine in place. When complete, pass the printed `DORA_CEF_ROOT=…
+./scripts/build.sh` command (`MICA_CEF_ROOT` is also accepted). Packaging reads
+`CEF_ROOT` from `build/CMakeCache.txt`, checks it against `resources/cef.json`,
+and bundles its notices and `dora-codec-build.json` provenance file.
+
+The 200 GB is a source/build-workspace requirement, not the installed browser
+size. Enabling codecs does not grant redistribution rights; review codec
+licensing before distributing a codec-enabled build. See CEF's
+[automated build setup guide](https://github.com/chromiumembedded/cef/blob/master/docs/automated_build_setup.md).
 
 ## Signing and sharing
 
