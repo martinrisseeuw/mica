@@ -458,6 +458,7 @@ NSDictionary *SLReadSession(NSString *path) {
         for (id tab in raw[@"tabs"]) {
             if (tabs.count >= 200) break;
             if (![tab isKindOfClass:NSDictionary.class] || !ValidID(tab[@"id"]) || [ids containsObject:tab[@"id"]]) continue;
+            if ([tab[@"incognito"] isKindOfClass:NSNumber.class] && [tab[@"incognito"] boolValue]) continue;
             NSString *url = tab[@"url"];
             if (![url isKindOfClass:NSString.class] || url.length > 32768 || (url.length && !SLIsExtensionsPage(url) && !SLTrustedExtensionURL(url) && !SLAllowedNavigation(url))) continue;
             url=SLPublicURL(url);

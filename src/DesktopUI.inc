@@ -30,7 +30,7 @@
         BOOL switched=(target && target!=_activeSpace);
         if (switched) [self activateSpace:target];
         // Reuse an untouched empty tab in the target space; otherwise open a separate tab.
-        BOOL untouchedEmpty=!_activeTab.url.length && (switched || !_homeAddress.stringValue.length);
+        BOOL untouchedEmpty=!_activeTab.incognito && !_activeTab.url.length && (switched || !_homeAddress.stringValue.length);
         if (untouchedEmpty) [self navigate:url];
         else [self addTabURL:url];
     }

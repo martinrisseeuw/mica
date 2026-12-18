@@ -11,7 +11,7 @@
     return nil;
 }
 - (void)recordVisit:(SLTab *)tab {
-    if (!tab.error && !tab.closing) [[self spaceForTab:tab].history visit:tab.url title:tab.title];
+    if (!tab.incognito && !tab.error && !tab.closing) [[self spaceForTab:tab].history visit:tab.url title:tab.title];
 }
 - (NSString *)faviconPath:(NSString *)url space:(SLSpace *)space {
     NSURLComponents *parts=[NSURLComponents componentsWithString:SLHistoryURL(url) ?: @""];
@@ -37,10 +37,12 @@
         if (!target || !strongOwner || target.closing || target.navigationGeneration!=generation || ![target.url isEqual:page]) return;
         NSImage *image=[[NSImage alloc] initWithData:data]; if (!image) return;
         image.size=NSMakeSize(18,18); target.favicon=image;
-        NSString *path=[strongOwner faviconPath:page space:space];
-        if (path) {
-            [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
-            [data writeToFile:path options:NSDataWritingAtomic error:nil];
+        if (!target.incognito) {
+            NSString *path=[strongOwner faviconPath:page space:space];
+            if (path) {
+                [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
+                [data writeToFile:path options:NSDataWritingAtomic error:nil];
+            }
         }
         [strongOwner refresh];
     }));
@@ -69,9 +71,12 @@
     NSTextView *editor=(NSTextView *)field.currentEditor;
     if (!editor || editor.hasMarkedText) { [self hideSuggestions]; return; }
     _suggestionField=field; _typedQuery=field.stringValue; _suggestionIndex=0;
+    BOOL incognito=_activeTab.incognito;
     NSMutableArray *tabs=[NSMutableArray array];
-    for (SLTab *tab in _activeSpace.tabs) if (!tab.closing) [tabs addObject:@{@"id":tab.uid,@"url":tab.url,@"title":[self displayTitleForTab:tab]}];
-    NSMutableArray *matches=[[_activeSpace.history suggestions:_typedQuery tabs:tabs] mutableCopy];
+    for (SLTab *tab in _activeSpace.tabs) if (!tab.closing && tab.incognito==incognito) [tabs addObject:@{@"id":tab.uid,@"url":tab.url,@"title":[self displayTitleForTab:tab]}];
+    NSMutableArray *matches=incognito
+        ? [[SLHistory suggestions:_typedQuery tabs:tabs] mutableCopy]
+        : [[_activeSpace.history suggestions:_typedQuery tabs:tabs] mutableCopy];
     if (_typedQuery.length) {
         BOOL isSearch=NO;
         NSString *resolved=SLResolveAddressWithSearch(_typedQuery,_searchEngine,_customSearchURL,&isSearch);
@@ -122,7 +127,14 @@
         row.fill=SLThemeColor(index==_suggestionIndex?SLSelection:SLSurface); row.wantsLayer=YES; row.layer.cornerRadius=6;
         [canvas addSubview:row];
         BOOL direct=[entry[@"direct"] boolValue];
-        NSImage *favicon=direct?Icon(@"magnifyingglass"):[[NSImage alloc] initWithContentsOfFile:[self faviconPath:entry[@"url"] space:_activeSpace]];
+        NSImage *favicon=nil;
+        if (direct) favicon=Icon(@"magnifyingglass");
+        else if (_activeTab.incognito) {
+            SLTab *matched=entry[@"tabID"]?[self tabWithID:entry[@"tabID"]]:nil;
+            favicon=matched.favicon ?: Icon(@"eye.slash");
+        } else {
+            favicon=[[NSImage alloc] initWithContentsOfFile:[self faviconPath:entry[@"url"] space:_activeSpace]];
+        }
         NSImageView *icon=[NSImageView imageViewWithImage:favicon ?: Icon(@"globe")]; icon.frame=NSMakeRect(14,20,18,18); [row addSubview:icon];
         NSTextField *title=[self label:entry[@"title"] size:14 weight:index==_suggestionIndex?NSFontWeightSemibold:NSFontWeightRegular];
         title.lineBreakMode=NSLineBreakByTruncatingTail; title.frame=NSMakeRect(48,direct?19:10,width-220,20); [row addSubview:title];
@@ -143,7 +155,7 @@
     if (_suggestionIndex<0 || _suggestionIndex>=(NSInteger)_suggestions.count) return;
     NSDictionary *choice=_suggestions[_suggestionIndex]; [self hideSuggestions];
     SLTab *existing=choice[@"tabID"]?[self tabWithID:choice[@"tabID"]]:nil;
-    if (existing && [_activeSpace.tabs containsObject:existing]) [self selectTab:existing]; else [self navigate:choice[@"url"]];
+    if (existing && [_activeSpace.tabs containsObject:existing] && existing.incognito==_activeTab.incognito) [self selectTab:existing]; else [self navigate:choice[@"url"]];
 }
 - (void)clearHistory:(id)sender {
     [_activeSpace.history clear]; [self hideSuggestions];

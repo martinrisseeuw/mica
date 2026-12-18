@@ -156,6 +156,7 @@ const CGFloat SLToolsDividerSize=7;
 @end
 
 @interface SLAddressSurface : NSView
+@property (nonatomic) BOOL incognito;
 @property NSTextField *address;
 @property NSTextField *heading;
 @property NSTextField *shortcut;
@@ -170,9 +171,11 @@ const CGFloat SLToolsDividerSize=7;
 - (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; self.needsDisplay=YES; }
 - (void)drawRect:(NSRect)rect {
     NSBezierPath *surface=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,0.5,0.5) xRadius:12 yRadius:12];
-    [SLThemeColor(SLSurface) setFill]; [surface fill]; [SLThemeColor(SLPopoverBorder) setStroke]; [surface stroke];
+    [SLThemeColor(_incognito?SLIncognitoSurface:SLSurface) setFill]; [surface fill];
+    [SLThemeColor(_incognito?SLIncognitoBorder:SLPopoverBorder) setStroke]; [surface stroke];
     NSBezierPath *input=[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(15,47,NSWidth(self.bounds)-30,44) xRadius:8 yRadius:8];
-    input.lineWidth=2; [SLThemeColor(SLAccent) setStroke]; [input stroke];
+    if (_incognito) { [SLThemeColor(SLSurface) setFill]; [input fill]; }
+    input.lineWidth=2; [SLThemeColor(_incognito?SLIncognitoAccent:SLAccent) setStroke]; [input stroke];
 }
 - (void)layout {
     [super layout]; CGFloat width=NSWidth(self.bounds);
@@ -195,6 +198,15 @@ const CGFloat SLToolsDividerSize=7;
 - (BOOL)canBecomeMainWindow { return NO; }
 - (void)cancelOperation:(id)sender { [_actionTarget dismissAddress:sender]; }
 - (NSButton *)linkCopyButton { return ((SLAddressSurface *)self.contentView).linkCopyButton; }
+- (void)setIncognito:(BOOL)incognito {
+    SLAddressSurface *surface=(SLAddressSurface *)self.contentView;
+    surface.incognito=incognito;
+    surface.heading.stringValue=incognito?@"Incognito address":@"Page address";
+    surface.heading.textColor=SLThemeColor(incognito?SLIncognitoAccent:SLText);
+    surface.hint.stringValue=incognito?@"Return to open privately in this tab":@"Return to open in this tab";
+    self.title=surface.heading.stringValue;
+    surface.needsDisplay=YES;
+}
 - (instancetype)initWithAddress:(NSTextField *)address target:(id<SLAddressActions>)target {
     if ((self=[super initWithContentRect:NSMakeRect(0,0,680,148) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO])) {
         _actionTarget=target; self.releasedWhenClosed=NO; self.opaque=NO;

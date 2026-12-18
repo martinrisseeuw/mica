@@ -51,6 +51,7 @@ class ChromeTabHost;
 @property BOOL importingSettings;
 @property BOOL popup;
 @property BOOL rehosting;
+@property BOOL incognito;
 @property BOOL pinned;
 @property NSString *pinURL;
 @property NSString *pinTitle;
@@ -126,6 +127,7 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 @property BOOL selectedTab;
 @property BOOL hovered;
 @property BOOL iconOnly;
+@property BOOL incognito;
 @property BOOL draggable;
 @property BOOL dropHighlighted;
 @property (copy) void (^dragHandler)(SLTabButton *button, NSPoint windowPoint, SLPinDragPhase phase);
@@ -179,12 +181,26 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
     if (dragging) { [NSCursor pop]; self.alphaValue=1; handler(self,NSZeroPoint,SLPinDragCancel); }
 }
 - (void)drawRect:(NSRect)rect {
-    if (_selectedTab || _hovered) { [SLThemeColor(_selectedTab?SLSelection:SLHover) setFill]; [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill]; }
+    if (_incognito) {
+        NSColor *fill=_selectedTab?SLThemeColor(SLIncognitoSelection):(_hovered?SLThemeColor(SLIncognitoHover):[SLThemeColor(SLIncognitoBadge) colorWithAlphaComponent:0.55]);
+        [fill setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
+        if (_selectedTab) {
+            [SLThemeColor(SLIncognitoBorder) setStroke];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,0.5,0.5) xRadius:6 yRadius:6] stroke];
+        }
+        [SLThemeColor(SLIncognitoAccent) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(2,8,2.5,MAX(4,NSHeight(self.bounds)-16)) xRadius:1.25 yRadius:1.25] fill];
+    } else if (_selectedTab || _hovered) { [SLThemeColor(_selectedTab?SLSelection:SLHover) setFill]; [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill]; }
     NSRect iconRect=NSMakeRect(_iconOnly?(self.bounds.size.width-20)/2:10+_indent, (self.bounds.size.height-18)/2,18,18);
-    SLDrawIcon(self.image,iconRect,YES);
+    SLDrawTintedIcon(self.image,iconRect,YES,_incognito?SLThemeColor(SLIncognitoAccent):SLThemeColor(SLSecondaryText));
     if (!_iconOnly) {
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new]; style.lineBreakMode=NSLineBreakByTruncatingTail;
         [self.title drawInRect:NSMakeRect(36+_indent,9,self.bounds.size.width-66-_indent,18) withAttributes:@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:SLThemeColor(SLText),NSParagraphStyleAttributeName:style}];
+        if (_incognito && _closeButton.hidden) {
+            NSImage *badge=Icon(@"eye.slash");
+            SLDrawTintedIcon(badge,NSMakeRect(self.bounds.size.width-23,(self.bounds.size.height-13)/2,13,13),YES,SLThemeColor(SLIncognitoAccent));
+        }
     }
     if (_dropHighlighted) {
         [SLThemeColor(SLAccent) setStroke];
@@ -194,7 +210,30 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 }
 @end
 
-@interface SLController () <SLExtensionActions, SLAddressActions, NSMenuItemValidation>
+@interface SLIncognitoPill : NSView
+@end
+@implementation SLIncognitoPill
+- (BOOL)isFlipped { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return YES; }
+- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; self.needsDisplay=YES; }
+- (void)drawRect:(NSRect)rect {
+    NSBezierPath *pill=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,0.5,0.5) xRadius:12 yRadius:12];
+    [SLThemeColor(SLIncognitoBadge) setFill]; [pill fill];
+    [SLThemeColor(SLIncognitoBorder) setStroke]; pill.lineWidth=1; [pill stroke];
+    SLDrawTintedIcon(Icon(@"eye.slash"),NSMakeRect(10,5,14,14),YES,SLThemeColor(SLIncognitoAccent));
+    [@"Incognito" drawAtPoint:NSMakePoint(29,4) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],NSForegroundColorAttributeName:SLThemeColor(SLIncognitoAccent)}];
+}
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSString *)accessibilityRole { return NSAccessibilityStaticTextRole; }
+- (NSString *)accessibilityLabel { return @"Incognito mode"; }
+@end
+
+@interface SLController () <SLExtensionActions, SLAddressActions, NSMenuItemValidation> {
+    CefRefPtr<CefRequestContext> _incognitoContext;
+}
+@property BOOL incognitoContextReady;
+@property NSUInteger incognitoGeneration;
+@property NSView *incognitoBadge;
 @property NSString *profile;
 @property NSWindow *window;
 @property SLWindowChrome *windowChrome;
@@ -311,10 +350,18 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 @property NSString *smokeSpaceID;
 @property NSUInteger smokeExternalTabCount;
 @property NSString *smokeExternalOriginalID;
+@property NSUInteger smokeIncognitoStage;
+@property NSString *smokeIncognitoOriginID;
+@property NSString *smokeIncognitoTab1;
+@property NSString *smokeIncognitoTab2;
+@property NSString *smokeIncognitoTab3;
+@property NSString *smokeIncognitoNormalCheck;
+@property NSUInteger smokeIncognitoClosedBefore;
 @property NSString *pendingExtensionMenuSpaceID;
 - (void)refresh;
 - (NSString *)searchEngineName;
 - (NSString *)searchPlaceholder;
+- (NSString *)incognitoSearchPlaceholder;
 - (void)applySearchEngineUI;
 - (void)syncSettingsWindow;
 - (void)showSettings:(id)sender;
@@ -337,6 +384,13 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 - (void)rehostChromeTab:(SLTab *)tab url:(NSString *)url;
 - (void)navigate:(NSString *)url;
 - (void)addTabURL:(NSString *)url;
+- (void)addIncognitoTabURL:(NSString *)url;
+- (void)newIncognitoTab:(id)sender;
+- (void)closeAllIncognitoTabs:(id)sender;
+- (BOOL)isIncognitoRequestContext:(CefRefPtr<CefRequestContext>)context;
+- (BOOL)hasOpenIncognitoTabs;
+- (void)ensureIncognitoContext;
+- (void)releaseIncognitoContextIfUnused;
 - (void)requestExternalAppURL:(NSString *)url fromTab:(SLTab *)tab origin:(NSString *)origin;
 - (NSURL *)applicationForExternalURL:(NSURL *)url;
 - (void)openExternalAppURL:(NSURL *)url application:(NSURL *)application completion:(void (^)(NSError *))completion;
@@ -451,9 +505,11 @@ public:
         }
         if (!tab_ || tab_->browser) {
             SLSpace *space=nil;
-            for (SLSpace *candidate in owner_.spaces) if (candidate->context && candidate->context->IsSame(b->GetHost()->GetRequestContext())) { space=candidate; break; }
-            if (!space) { rejected_.insert(b->GetIdentifier()); b->GetHost()->CloseBrowser(true); return; }
-            tab_=[SLTab new]; tab_.popup=YES; tab_.trustedInternal=YES;
+            BOOL incognito=[owner_ isIncognitoRequestContext:b->GetHost()->GetRequestContext()];
+            if (incognito) space=owner_.activeSpace;
+            else for (SLSpace *candidate in owner_.spaces) if (candidate->context && candidate->context->IsSame(b->GetHost()->GetRequestContext())) { space=candidate; break; }
+            if (!space || space.removing) { rejected_.insert(b->GetIdentifier()); b->GetHost()->CloseBrowser(true); return; }
+            tab_=[SLTab new]; tab_.incognito=incognito; tab_.popup=YES; tab_.trustedInternal=!incognito;
             [space.tabs addObject:tab_];
             tab_->chrome=new ChromeTabHost(owner_,tab_);
         }
@@ -467,7 +523,7 @@ public:
         SLTab *tab_=FindTab(source);
         if (!tab_ || tab_.rehosting) return;
         tab_.title = String(title).length ? String(title) : tab_.url;
-        [[owner_ spaceForTab:tab_].history updateTitle:tab_.title forURL:tab_.url];
+        if (!tab_.incognito) [[owner_ spaceForTab:tab_].history updateTitle:tab_.title forURL:tab_.url];
         [owner_ refresh];
     }
     void OnAddressChange(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, const CefString &url) override {
@@ -482,7 +538,7 @@ public:
         }
         if (![tab_.url isEqual:String(url)]) { tab_.favicon=nil; tab_.faviconURL=nil; }
         tab_.url = SLPublicURL(String(url));
-        tab_.trustedInternal=SLIsExtensionsPage(tab_.url) || SLTrustedExtensionURL(tab_.url);
+        tab_.trustedInternal=!tab_.incognito && (SLIsExtensionsPage(tab_.url) || SLTrustedExtensionURL(tab_.url));
         [owner_ refresh];
     }
     void OnLoadingStateChange(CefRefPtr<CefBrowser> source, bool loading, bool, bool) override {
@@ -536,9 +592,14 @@ public:
         RequestExternalApp(source,frame,destination,gesture);
         return !SLAllowedNavigation(destination);
     }
-    bool OnOpenURLFromTab(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, const CefString &url, WindowOpenDisposition, bool gesture) override {
+    bool OnOpenURLFromTab(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, const CefString &url, WindowOpenDisposition disposition, bool gesture) override {
         RequestExternalApp(source,frame,String(url),gesture);
-        if (gesture && SLAllowedNavigation(String(url))) [owner_ addTabURL:String(url)];
+        if (gesture && SLAllowedNavigation(String(url))) {
+            SLTab *tab_=FindTab(source);
+            BOOL incognito=(tab_ && tab_.incognito) || disposition==CEF_WOD_OFF_THE_RECORD;
+            if (incognito) [owner_ addIncognitoTabURL:String(url)];
+            else [owner_ addTabURL:String(url)];
+        }
         return true;
     }
     bool OnBeforePopup(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, int popupID, const CefString &url, const CefString &, WindowOpenDisposition, bool gesture, const CefPopupFeatures &, CefWindowInfo &, CefRefPtr<CefClient> &client, CefBrowserSettings &, CefRefPtr<CefDictionaryValue> &, bool *) override {
@@ -546,11 +607,11 @@ public:
         if (!tab_ || tab_.rehosting) return true;
         NSString *address=String(url); if (!address.length) address=@"about:blank";
         if (SLExternalAppURL(address)) { RequestExternalApp(source,frame,address,gesture); return true; }
-        BOOL extension=SLTrustedExtensionURL(String(frame->GetURL()));
+        BOOL extension=!tab_.incognito && SLTrustedExtensionURL(String(frame->GetURL()));
         if (owner_.smokePath.length) fprintf(stderr,"popup requested %s gesture=%d extension=%d\n",address.UTF8String,gesture,extension);
         if (owner_.quitting || (!gesture && !extension) || !(SLAllowedNavigation(address) || (extension && SLTrustedExtensionURL(address)))) return true;
         SLSpace *space=[owner_ spaceForTab:tab_]; if (!space) return true;
-        SLTab *popup=[SLTab new]; popup.url=address; popup.title=@"Loading…"; popup.creating=YES; popup.popup=YES; popup.trustedInternal=extension;
+        SLTab *popup=[SLTab new]; popup.incognito=tab_.incognito; popup.url=address; popup.title=@"Loading…"; popup.creating=YES; popup.popup=YES; popup.trustedInternal=extension;
         [space.tabs addObject:popup]; popups_[popupID]=popup;
         client=new TabClient(owner_,popup);
         return false;
@@ -609,7 +670,23 @@ public:
         return true;
     }
     void OnBeforeContextMenu(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> menu) override {
+        SLTab *tab_=FindTab(source);
         if (owner_ && params) {
+            NSString *linkURL=String(params->GetLinkUrl());
+            if (SLAllowedNavigation(linkURL) && ![linkURL isEqual:@"about:blank"]) {
+                int incognitoCmd=cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD");
+                int newTabCmd=cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_OPENLINKNEWTAB");
+                if (tab_ && tab_.incognito) {
+                    if (incognitoCmd>0 && menu->GetIndexOf(incognitoCmd)>=0) menu->Remove(incognitoCmd);
+                    if (newTabCmd>0 && menu->GetIndexOf(newTabCmd)>=0) menu->SetLabel(newTabCmd,"Open link in new incognito tab");
+                } else if (incognitoCmd>0 && menu->GetIndexOf(incognitoCmd)>=0) {
+                    menu->SetLabel(incognitoCmd,"Open link in incognito tab");
+                } else {
+                    int insertIdx=newTabCmd>0?menu->GetIndexOf(newTabCmd):-1;
+                    if (insertIdx>=0) menu->InsertItemAt(insertIdx+1,26503,"Open link in incognito tab");
+                    else menu->InsertItemAt(0,26503,"Open link in incognito tab");
+                }
+            }
             NSString *raw=[String(params->GetSelectionText()) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (raw.length) {
                 NSUInteger cap=MIN(raw.length,160UL);
@@ -636,12 +713,22 @@ public:
     bool OnContextMenuCommand(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> params, int command, EventFlags) override {
         SLTab *tab_=FindTab(source);
         if (!tab_) return false;
+        int incognitoCmd=cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD");
+        if ((incognitoCmd>0 && command==incognitoCmd) || command==26503) {
+            if (!owner_ || owner_.quitting || tab_.closing || !params) return true;
+            NSString *linkURL=String(params->GetLinkUrl());
+            if (SLAllowedNavigation(linkURL) && ![linkURL isEqual:@"about:blank"]) [owner_ addIncognitoTabURL:linkURL];
+            return true;
+        }
         int searchCmd=cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_SEARCHWEBFOR");
         int searchNewTabCmd=cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB");
         if ((searchCmd>0 && command==searchCmd) || (searchNewTabCmd>0 && command==searchNewTabCmd)) {
             if (!owner_ || owner_.quitting || tab_.closing || !params) return true;
             NSString *url=SLSearchURL(String(params->GetSelectionText()),owner_.searchEngine,owner_.customSearchURL);
-            if (url.length) [owner_ addTabURL:url];
+            if (url.length) {
+                if (tab_.incognito) [owner_ addIncognitoTabURL:url];
+                else [owner_ addTabURL:url];
+            }
             return true;
         }
         if (command!=26501 && command!=26502) return false;
@@ -649,9 +736,10 @@ public:
         return true;
     }
     bool OnBeforeDownload(CefRefPtr<CefBrowser> source, CefRefPtr<CefDownloadItem> item, const CefString &name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
+        SLTab *tab_=FindTab(source);
         // Chromium owns CRX validation, permission prompts and installation.
         // Our ordinary Save As panel must not intercept that internal download.
-        if (SLExtensionDownload(String(item->GetMimeType()),String(name))) {
+        if ((!tab_ || !tab_.incognito) && SLExtensionDownload(String(item->GetMimeType()),String(name))) {
             if (owner_.smokePath.length) owner_.smokeExtensionDownloads++;
             return false;
         }
@@ -662,7 +750,8 @@ public:
         return true;
     }
     void OnDownloadUpdated(CefRefPtr<CefBrowser> source, CefRefPtr<CefDownloadItem> item, CefRefPtr<CefDownloadItemCallback> callback) override {
-        if (SLExtensionDownload(String(item->GetMimeType()),String(item->GetSuggestedFileName()))) {
+        SLTab *tab_=FindTab(source);
+        if ((!tab_ || !tab_.incognito) && SLExtensionDownload(String(item->GetMimeType()),String(item->GetSuggestedFileName()))) {
             if (owner_.smokeExtensionDownloads && [String(item->GetOriginalUrl()) isEqual:[owner_.smokeURL stringByAppendingString:@"extension-package.crx"]]) {
                 if (item->IsCanceled() || item->IsInterrupted() || item->IsComplete()) owner_.smokeDownloadSettled=YES;
                 else callback->Cancel();
@@ -785,6 +874,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     [_toolbar addSubview:_sidebarButton];
     _navigationOverflow=[self button:@"ellipsis" label:@"Navigation controls" action:@selector(showNavigationMenu:)];
     [_toolbar addSubview:_navigationOverflow];
+    _incognitoBadge=[SLIncognitoPill new]; _incognitoBadge.hidden=YES; [_toolbar addSubview:_incognitoBadge];
     _utilityBar=[SLCanvas new]; ((SLCanvas *)_utilityBar).fill=NSColor.clearColor; [_root addSubview:_utilityBar];
     [_utilityBar addSubview:_extensionsButton];
     _sidebarResizeHandle=[SLSidebarResizeHandle new]; _sidebarResizeHandle.toolTip=@"Drag to resize sidebar"; [_root addSubview:_sidebarResizeHandle];
@@ -873,6 +963,14 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     _navigationOverflow.hidden=!overflow;
     _navigationOverflow.frame=NSMakeRect(chromeWidth-46,buttonY,28,30);
     _utilityBar.frame=hiddenSidebar?NSMakeRect(MAX(240,width-312),0,MIN(300,width-248),56):NSMakeRect(side-_sidebarWidth+12,height-52,_sidebarWidth-24,36);
+    BOOL showToolbarIncognito=hiddenSidebar && _activeTab.incognito && width>=460;
+    _incognitoBadge.hidden=!showToolbarIncognito;
+    if (showToolbarIncognito) {
+        CGFloat badgeW=96, badgeH=24;
+        CGFloat minX=chromeWidth+12, maxX=NSMinX(_utilityBar.frame)-badgeW-12;
+        if (maxX>=minX) _incognitoBadge.frame=NSMakeRect(MAX(minX,MIN(floor((width-badgeW)/2),maxX)),floor((SLToolbarHeight-badgeH)/2),badgeW,badgeH);
+        else _incognitoBadge.hidden=YES;
+    }
     CGFloat utilityWidth=NSWidth(_utilityBar.bounds);
     BOOL label=utilityWidth>=176;
     _extensionsButton.title=label?@"Extensions":@""; _extensionsButton.font=[NSFont systemFontOfSize:13];
@@ -988,18 +1086,19 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (!_window || _quitting) return;
     BOOL editing=_address.currentEditor!=nil;
     if (!editing) _address.stringValue=SLDisplayAddress(_activeTab.url);
-    _window.title=[NSString stringWithFormat:@"%@ — Dora", _activeTab.title ?: @"New tab"];
+    _window.title=[NSString stringWithFormat:_activeTab.incognito?@"%@ — Dora (Incognito)":@"%@ — Dora", [self displayTitleForTab:_activeTab]];
     _backButton.enabled=_activeTab && _activeTab->browser && _activeTab->browser->CanGoBack();
     _forwardButton.enabled=_activeTab && _activeTab->browser && _activeTab->browser->CanGoForward();
     _reloadButton.image=Icon(_activeTab.loading?@"xmark":@"arrow.clockwise");
     _pinButton.image=Icon(_activeTab.pinned?@"pin.fill":@"pin");
-    _pinButton.enabled=_activeTab.url.length>0;
+    _pinButton.enabled=_activeTab.url.length>0 && !_activeTab.incognito;
     _toolsButton.enabled=_activeTab.url.length>0;
     BOOL shield=SLShieldEnabledForURL(_activeTab.url);
     _shieldButton.image=Icon(shield?@"shield.lefthalf.filled":@"shield.slash");
     _shieldButton.contentTintColor=shield?NSColor.controlAccentColor:NSColor.secondaryLabelColor;
-    _shieldButton.enabled=_activeTab.url.length>0 && _adblockEnabled;
-    _shieldButton.toolTip=!_adblockEnabled?@"Ad blocking is off — enable it in the Privacy menu":(shield?@"Ad blocking on — click to pause for this site":@"Ad blocking paused — click to enable for this site");
+    _shieldButton.enabled=_activeTab.url.length>0 && _adblockEnabled && !_activeTab.incognito;
+    _shieldButton.toolTip=!_adblockEnabled?@"Ad blocking is off — enable it in the Privacy menu":(_activeTab.incognito?@"Ad blocking is active (per-site pause is disabled in incognito)":(shield?@"Ad blocking on — click to pause for this site":@"Ad blocking paused — click to enable for this site"));
+    for (NSButton *button in _extensionToolbarButtons) { button.enabled=!_activeTab.incognito; button.alphaValue=_activeTab.incognito?0.45:1.0; }
     _status.stringValue=_activeTab.error ? @"Page failed to load" : (_activeTab.loading?@"Loading…":@"");
     [_spacePicker removeAllItems];
     for (SLSpace *space in _spaces) { [_spacePicker addItemWithTitle:space.name]; _spacePicker.lastItem.representedObject=space.uid; }
@@ -1014,32 +1113,46 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 }
 - (NSMenu *)tabMenu:(SLTab *)tab {
     NSMenu *menu=[NSMenu new];
+    if (tab.incognito) {
+        NSArray *titles=@[@"Duplicate tab",@"Copy address",@"Close tab"];
+        NSArray *selectors=@[NSStringFromSelector(@selector(duplicateFromMenu:)),NSStringFromSelector(@selector(copyFromMenu:)),NSStringFromSelector(@selector(closeFromMenu:))];
+        for (NSUInteger i=0;i<titles.count;i++) {
+            NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:titles[i] action:NSSelectorFromString(selectors[i]) keyEquivalent:@""]; item.target=self; item.representedObject=tab.uid; [menu addItem:item];
+        }
+        return menu;
+    }
     NSArray *titles=@[tab.pinned?@"Unpin tab":@"Pin tab",@"Duplicate tab",@"Copy address",@"Unload tab",tab.pinned?@"Remove pinned tab":@"Close tab"];
     NSArray *selectors=@[NSStringFromSelector(@selector(pinFromMenu:)),NSStringFromSelector(@selector(duplicateFromMenu:)),NSStringFromSelector(@selector(copyFromMenu:)),NSStringFromSelector(@selector(sleepFromMenu:)),NSStringFromSelector(@selector(closeFromMenu:))];
     for (NSUInteger i=0;i<titles.count;i++) {
         NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:titles[i] action:NSSelectorFromString(selectors[i]) keyEquivalent:@""]; item.target=self; item.representedObject=tab.uid; [menu addItem:item];
+        if (i==1 && tab.url.length && SLAllowedNavigation(tab.url) && ![tab.url isEqual:@"about:blank"]) {
+            NSMenuItem *incognito=[[NSMenuItem alloc] initWithTitle:@"Open in Incognito Tab" action:@selector(openInIncognitoFromMenu:) keyEquivalent:@""];
+            incognito.target=self; incognito.representedObject=tab.uid; [menu addItem:incognito];
+        }
     }
     [self addFolderMenuTo:menu tab:tab];
     return menu;
 }
 - (void)showHome {
     NSMutableArray *pins=[NSMutableArray array];
-    void (^appendPin)(SLTab *)=^(SLTab *tab) {
-        if (tab.pinned && !tab.closing) {
-            NSString *label=tab.pinName.length?tab.pinName:(tab.pinTitle.length?tab.pinTitle:tab.title);
-            [pins addObject:@{@"id":tab.uid,@"title":label,@"image":tab.favicon ?: Icon(@"globe")}];
-        }
-    };
-    for (SLTab *tab in _activeSpace.tabs) if (!tab.folderID.length) appendPin(tab);
-    for (NSDictionary *folder in _activeSpace.folders) for (SLTab *tab in _activeSpace.tabs) if ([tab.folderID isEqual:folder[@"id"]]) appendPin(tab);
+    if (!_activeTab.incognito) {
+        void (^appendPin)(SLTab *)=^(SLTab *tab) {
+            if (tab.pinned && !tab.closing) {
+                NSString *label=tab.pinName.length?tab.pinName:(tab.pinTitle.length?tab.pinTitle:tab.title);
+                [pins addObject:@{@"id":tab.uid,@"title":label,@"image":tab.favicon ?: Icon(@"globe")}];
+            }
+        };
+        for (SLTab *tab in _activeSpace.tabs) if (!tab.folderID.length) appendPin(tab);
+        for (NSDictionary *folder in _activeSpace.folders) for (SLTab *tab in _activeSpace.tabs) if ([tab.folderID isEqual:folder[@"id"]]) appendPin(tab);
+    }
     // Update pins without replacing the field editor or its current query.
-    if ([_home isKindOfClass:SLStartPage.class] && [_home.identifier isEqual:_activeTab.uid] && !_activeTab.error) {
+    if ([_home isKindOfClass:SLStartPage.class] && [_home.identifier isEqual:_activeTab.uid] && ((SLStartPage *)_home).incognito==_activeTab.incognito && !_activeTab.error) {
         [(SLStartPage *)_home setPinnedItems:pins]; [(SLStartPage *)_home setSearchEngineName:[self searchEngineName]]; return;
     }
     [_home removeFromSuperview];
     _homeAddress=nil;
     if (!_activeTab.error) {
-        SLStartPage *page=[[SLStartPage alloc] initWithFrame:_pageHost.bounds target:self];
+        SLStartPage *page=[[SLStartPage alloc] initWithFrame:_pageHost.bounds target:self incognito:_activeTab.incognito];
         _home=page; page.identifier=_activeTab.uid; _homeAddress=page.address; _homeAddress.delegate=self; [page setPinnedItems:pins]; [page setSearchEngineName:[self searchEngineName]];
         [_pageHost addSubview:page]; [page layoutSubtreeIfNeeded]; return;
     }
@@ -1087,17 +1200,69 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         }));
     }
 }
+- (BOOL)isIncognitoRequestContext:(CefRefPtr<CefRequestContext>)context {
+    return context && _incognitoContext && _incognitoContext->IsSame(context);
+}
+- (BOOL)hasOpenIncognitoTabs {
+    for (SLSpace *space in _spaces) {
+        if (space.removing) continue;
+        for (SLTab *tab in space.tabs) if (tab.incognito) return YES;
+    }
+    return NO;
+}
+- (void)ensureIncognitoContext {
+    if (!_incognitoContext) {
+        NSUInteger generation=++_incognitoGeneration;
+        _incognitoContextReady=NO;
+        // Empty cache_path creates an isolated Chromium Off-The-Record (in-memory)
+        // profile that never persists cookies, caches, or site storage to disk.
+        CefRequestContextSettings settings;
+        __weak SLController *owner=self;
+        _incognitoContext=CefRequestContext::CreateContext(settings,new ShieldRequests(^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SLController *strongOwner=owner;
+                if (!strongOwner || !strongOwner->_incognitoContext || strongOwner.incognitoGeneration!=generation) return;
+                strongOwner.incognitoContextReady=YES;
+                strongOwner->_incognitoContext->SetChromeColorScheme(CEF_COLOR_VARIANT_SYSTEM,0);
+                for (SLSpace *space in [strongOwner.spaces copy]) {
+                    for (SLTab *tab in [space.tabs copy]) {
+                        if (tab.incognito && tab.creating && !tab->browser) {
+                            tab.creating=NO;
+                            if (tab.closing || strongOwner.quitting || space.removing) { [strongOwner tabReadyToClose:tab]; [strongOwner tabClosed:tab]; }
+                            else [strongOwner loadTab:tab];
+                        }
+                    }
+                }
+            });
+        }));
+    }
+}
+- (void)releaseIncognitoContextIfUnused {
+    if (!_incognitoContext || [self hasOpenIncognitoTabs]) return;
+    _incognitoContext=nullptr;
+    _incognitoContextReady=NO;
+    _incognitoGeneration++;
+}
 - (void)loadTab:(SLTab *)tab {
     if (!tab || tab->browser || tab.creating || !tab.url.length || tab.closing) return;
     SLSpace *space=nil; for (SLSpace *candidate in _spaces) if ([candidate.tabs containsObject:tab]) space=candidate;
     if (!space) return;
-    [self ensureContext:space];
-    tab.sleeping=NO; tab.error=nil;
-    if (!space.contextReady) { tab.creating=YES; tab.loading=YES; return; }
+    CefRefPtr<CefRequestContext> context;
+    if (tab.incognito) {
+        [self ensureIncognitoContext];
+        tab.sleeping=NO; tab.error=nil;
+        if (!_incognitoContextReady) { tab.creating=YES; tab.loading=YES; return; }
+        context=_incognitoContext;
+    } else {
+        [self ensureContext:space];
+        tab.sleeping=NO; tab.error=nil;
+        if (!space.contextReady) { tab.creating=YES; tab.loading=YES; return; }
+        context=space->context;
+    }
     tab.container=[[NSView alloc] initWithFrame:_pageHost.bounds];
     tab.creating=YES; tab.loading=YES;
     tab->chrome=new ChromeTabHost(self,tab);
-    tab->chrome->Create(new TabClient(self,tab),SLBrowserURL(tab.url).UTF8String,space->context);
+    tab->chrome->Create(new TabClient(self,tab),SLBrowserURL(tab.url).UTF8String,context);
     [self refresh];
 }
 - (void)browserCreated:(SLTab *)tab {
@@ -1110,12 +1275,19 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 }
 - (void)rehostChromeTab:(SLTab *)tab url:(NSString *)url {
     if (!tab.rehosting || tab.closing || !tab->browser) return;
-    SLSpace *target=nil;
-    for (SLSpace *space in _spaces) if (space->context && space->context->IsSame(tab->browser->GetHost()->GetRequestContext())) { target=space; break; }
+    auto requestContext=tab->browser->GetHost()->GetRequestContext();
+    BOOL incognito=[self isIncognitoRequestContext:requestContext];
+    SLSpace *target=incognito?_activeSpace:nil;
+    if (!incognito) for (SLSpace *space in _spaces) if (space->context && space->context->IsSame(requestContext)) { target=space; break; }
     tab.closing=YES;
     tab->browser->GetHost()->CloseBrowser(true);
     if (_quitting || !target || target.removing) return;
     if ([url isEqual:@"chrome://newtab/"]) url=@"";
+    if (incognito) {
+        if (url.length && !SLAllowedNavigation(url)) return;
+        _activeSpace=target; [self addIncognitoTabURL:url];
+        return;
+    }
     if (url.length && !SLAllowedNavigation(url) && !SLTrustedExtensionURL(url)) return;
     _activeSpace=target; [self addTabURL:url];
 }
@@ -1123,18 +1295,26 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     NSString *url=SLResolveAddressWithSearch(input,_searchEngine,_customSearchURL,nil);
     if (!url) { NSBeep(); _status.stringValue=@"Enter an http or https address, or a search."; return; }
     [self hideAddressEditor]; [self hideSuggestions];
-    if (!url.length) { [self addTabURL:@""]; return; }
+    if (_activeTab.incognito && SLIsExtensionsPage(url)) { [self showExtensions:nil]; return; }
+    if (!url.length) {
+        if (_activeTab.incognito) [self addIncognitoTabURL:@""];
+        else [self addTabURL:@""];
+        return;
+    }
     [_window makeFirstResponder:nil];
-    if (![_activeTab.url isEqual:url]) { _activeTab.favicon=[[NSImage alloc] initWithContentsOfFile:[self faviconPath:url space:_activeSpace]]; _activeTab.faviconURL=nil; }
+    if (![_activeTab.url isEqual:url]) {
+        _activeTab.favicon=_activeTab.incognito?nil:[[NSImage alloc] initWithContentsOfFile:[self faviconPath:url space:_activeSpace]];
+        _activeTab.faviconURL=nil;
+    }
     _activeTab.url=url; _activeTab.error=nil; _activeTab.title=SLIsExtensionsPage(url)?@"Extensions":([NSURL URLWithString:url].host ?: url);
-    _activeTab.trustedInternal=SLIsExtensionsPage(url) || SLTrustedExtensionURL(url);
+    _activeTab.trustedInternal=!_activeTab.incognito && (SLIsExtensionsPage(url) || SLTrustedExtensionURL(url));
     if (_activeTab->browser) _activeTab->browser->GetMainFrame()->LoadURL(SLBrowserURL(url).UTF8String);
     else [self loadTab:_activeTab];
     [self refresh];
 }
 - (void)addTabURL:(NSString *)url {
     url=SLPublicURL(url ?: @"");
-    if (!url.length) for (SLTab *existing in _activeSpace.tabs) if (!existing.url.length && !existing.closing) {
+    if (!url.length) for (SLTab *existing in _activeSpace.tabs) if (!existing.incognito && !existing.url.length && !existing.closing) {
         if (_activeTab!=existing) [self selectTab:existing];
         [self focusNewTab]; return;
     }
@@ -1142,6 +1322,31 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (url.length) tab.title=SLIsExtensionsPage(url)?@"Extensions":([NSURL URLWithString:url].host ?: url);
     [_activeSpace.tabs addObject:tab]; [self selectTab:tab];
     if (!url.length) [self focusNewTab];
+}
+- (void)addIncognitoTabURL:(NSString *)url {
+    url=url ?: @"";
+    if (url.length && !SLAllowedNavigation(url)) return;
+    if (!url.length) for (SLTab *existing in _activeSpace.tabs) if (existing.incognito && !existing.url.length && !existing.closing) {
+        if (_activeTab!=existing) [self selectTab:existing];
+        [self focusNewTab]; return;
+    }
+    SLTab *tab=[SLTab new]; tab.incognito=YES; tab.url=url;
+    tab.title=url.length?([NSURL URLWithString:url].host ?: url):@"Incognito tab";
+    [_activeSpace.tabs addObject:tab]; [self selectTab:tab];
+    if (!url.length) [self focusNewTab];
+}
+- (void)newIncognitoTab:(id)sender { [self addIncognitoTabURL:@""]; }
+- (void)openInIncognitoFromMenu:(NSMenuItem *)sender {
+    SLTab *tab=[self tabWithID:sender.representedObject];
+    if (tab.url.length && SLAllowedNavigation(tab.url) && ![tab.url isEqual:@"about:blank"]) [self addIncognitoTabURL:tab.url];
+}
+- (void)closeAllIncognitoTabs:(id)sender {
+    if (_quitting) return;
+    NSMutableArray<SLTab *> *targets=[NSMutableArray array];
+    for (SLSpace *space in _spaces) if (!space.removing) {
+        for (SLTab *tab in space.tabs) if (tab.incognito && !tab.closing) [targets addObject:tab];
+    }
+    for (SLTab *tab in targets) [self closeTab:tab sleep:NO];
 }
 - (void)selectTab:(SLTab *)tab {
     [self endToolsResize];
@@ -1167,7 +1372,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 - (void)closeTabButton:(NSButton *)sender { SLTab *tab=[self tabWithID:sender.identifier]; [self closeTab:tab sleep:tab.pinned]; }
 - (void)newTab:(id)sender { [self addTabURL:@""]; }
 - (BOOL)handleChromeCommand:(int)command tab:(SLTab *)tab {
-    NSDictionary *actions=@{@"IDC_NEW_TAB":@"newTab:",@"IDC_NEW_WINDOW":@"newTab:",@"IDC_CLOSE_TAB":@"closeActiveTab:",@"IDC_CLOSE_WINDOW":@"closeActiveTab:",@"IDC_RESTORE_TAB":@"reopenTab:",@"IDC_FOCUS_LOCATION":@"focusAddress:",@"IDC_FOCUS_SEARCH":@"focusAddress:",@"IDC_FIND":@"find:",@"IDC_FIND_NEXT":@"findNext:",@"IDC_FIND_PREVIOUS":@"findPrevious:",@"IDC_SELECT_NEXT_TAB":@"nextTab:",@"IDC_SELECT_PREVIOUS_TAB":@"previousTab:",@"IDC_DEV_TOOLS":@"devTools:",@"IDC_DEV_TOOLS_CONSOLE":@"devTools:",@"IDC_DEV_TOOLS_INSPECT":@"devTools:",@"IDC_MANAGE_EXTENSIONS":@"manageChromeExtensions:",@"IDC_OPTIONS":@"showSettings:"};
+    NSDictionary *actions=@{@"IDC_NEW_TAB":@"newTab:",@"IDC_NEW_WINDOW":@"newTab:",@"IDC_NEW_INCOGNITO_WINDOW":@"newIncognitoTab:",@"IDC_CLOSE_TAB":@"closeActiveTab:",@"IDC_CLOSE_WINDOW":@"closeActiveTab:",@"IDC_RESTORE_TAB":@"reopenTab:",@"IDC_FOCUS_LOCATION":@"focusAddress:",@"IDC_FOCUS_SEARCH":@"focusAddress:",@"IDC_FIND":@"find:",@"IDC_FIND_NEXT":@"findNext:",@"IDC_FIND_PREVIOUS":@"findPrevious:",@"IDC_SELECT_NEXT_TAB":@"nextTab:",@"IDC_SELECT_PREVIOUS_TAB":@"previousTab:",@"IDC_DEV_TOOLS":@"devTools:",@"IDC_DEV_TOOLS_CONSOLE":@"devTools:",@"IDC_DEV_TOOLS_INSPECT":@"devTools:",@"IDC_MANAGE_EXTENSIONS":@"manageChromeExtensions:",@"IDC_OPTIONS":@"showSettings:"};
     for (NSString *name in actions) if (command==cef_id_for_command_id_name(name.UTF8String)) {
         SEL action=NSSelectorFromString(actions[name]); __weak SLController *owner=self;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1198,15 +1403,24 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 }
 - (void)hardReload:(id)sender { if (_activeTab->browser) { _activeTab.error=nil; _activeTab->browser->ReloadIgnoreCache(); [self refresh]; } }
 - (void)setPinned:(BOOL)pinned tab:(SLTab *)tab {
-    if (!tab.url.length) return;
+    if (!tab || tab.incognito || !tab.url.length) return;
     tab.pinned=pinned; tab.pinURL=pinned?tab.url:nil; tab.pinTitle=pinned?tab.title:nil;
     if (!pinned) { tab.folderID=nil; tab.pinName=nil; }
     [self refresh];
 }
 - (void)togglePin:(id)sender { [self setPinned:!_activeTab.pinned tab:_activeTab]; }
 - (void)pinFromMenu:(NSMenuItem *)sender { SLTab *tab=[self tabWithID:sender.representedObject]; [self setPinned:!tab.pinned tab:tab]; }
-- (void)duplicateFromMenu:(NSMenuItem *)sender { [self addTabURL:[self tabWithID:sender.representedObject].url]; }
-- (void)copyFromMenu:(NSMenuItem *)sender { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:[self tabWithID:sender.representedObject].url forType:NSPasteboardTypeString]; }
+- (void)duplicateFromMenu:(NSMenuItem *)sender {
+    SLTab *tab=[self tabWithID:sender.representedObject];
+    if (!tab) return;
+    if (tab.incognito) [self addIncognitoTabURL:tab.url];
+    else [self addTabURL:tab.url];
+}
+- (void)copyFromMenu:(NSMenuItem *)sender {
+    NSString *url=SLDisplayAddress([self tabWithID:sender.representedObject].url);
+    if (!url.length) return;
+    [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:url forType:NSPasteboardTypeString];
+}
 - (void)sleepFromMenu:(NSMenuItem *)sender { [self closeTab:[self tabWithID:sender.representedObject] sleep:YES]; }
 - (void)closeFromMenu:(NSMenuItem *)sender { [self closeTab:[self tabWithID:sender.representedObject] sleep:NO]; }
 - (void)closeActiveTab:(id)sender {
@@ -1216,7 +1430,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
 }
 - (void)closeTab:(SLTab *)tab sleep:(BOOL)sleep {
     if (!tab || tab.closing) return;
-    tab.sleeping=sleep; tab.closing=YES;
+    tab.sleeping=tab.incognito?NO:sleep; tab.closing=YES;
     [self closeTools:tab];
     if (tab.creating) return;
     if (tab->browser) { tab->browser->GetHost()->CloseDevTools(); tab->browser->GetHost()->CloseBrowser(false); }
@@ -1226,10 +1440,11 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (![_closingTabs containsObject:tab]) [_closingTabs addObject:tab];
     if (!_quitting && !tab.sleeping && ![self spaceForTab:tab].removing) {
         for (SLSpace *space in _spaces) if ([space.tabs containsObject:tab]) {
-            if (!tab.importingSettings) { [_closedTabs addObject:@{@"url":tab.url,@"title":tab.title}]; if (_closedTabs.count>20) [_closedTabs removeObjectAtIndex:0]; }
+            if (!tab.importingSettings && !tab.incognito) { [_closedTabs addObject:@{@"url":tab.url,@"title":tab.title}]; if (_closedTabs.count>20) [_closedTabs removeObjectAtIndex:0]; }
             [space.tabs removeObject:tab]; break;
         }
     }
+    if (tab.incognito) [self releaseIncognitoContextIfUnused];
     // Removing the child NSView lets CEF destroy it without closing our NSWindow.
     for (NSView *view in [tab.container.subviews copy]) [view removeFromSuperview];
     [tab.container removeFromSuperview]; tab.container=nil;
@@ -1258,6 +1473,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         tab.favicon=[[NSImage alloc] initWithContentsOfFile:[self faviconPath:tab.url space:[self spaceForTab:tab]]]; tab.faviconURL=nil;
     }
     [_closingTabs removeObject:tab];
+    if (tab.incognito) [self releaseIncognitoContextIfUnused];
     if (_quitting) [self finishQuitIfReady];
     else { [self finishSpaceRemoval]; [self refresh]; }
 }
@@ -1395,6 +1611,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         if (tab->browser) tab->browser->GetHost()->CloseBrowser(true);
         else if (!tab.creating) { [self tabReadyToClose:tab]; [self tabClosed:tab]; }
     }
+    [self releaseIncognitoContextIfUnused];
     [self save]; [self finishSpaceRemoval]; [self syncSettingsWindow];
 }
 - (void)finishSpaceRemoval {
@@ -1407,6 +1624,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         space->extensionSettingsWatch=nullptr; space->extensionPinsWatch=nullptr; space->context=nullptr;
         [_spaces removeObject:space]; changed=YES;
     }
+    [self releaseIncognitoContextIfUnused];
     if (changed && !_quitting) { [self save]; [self refresh]; }
 }
 - (void)nextTab:(id)sender { [self cycleTab:1]; }
@@ -1501,6 +1719,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     [self layout]; [self save];
 }
 - (void)toggleSiteShield:(id)sender {
+    if (_activeTab.incognito) return;
     NSString *host=[NSURLComponents componentsWithString:_activeTab.url].host.lowercaseString;
     if ([host hasSuffix:@"."]) host=[host substringToIndex:host.length-1];
     if (!host.length || !_adblockEnabled) return;
@@ -1530,6 +1749,14 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         return !isDefault && !_settingDefaultBrowser && !_quitting;
     }
     if (item.action==@selector(showSettings:)) return !_quitting;
+    if (item.action==@selector(newIncognitoTab:)) return !_quitting;
+    if (item.action==@selector(closeAllIncognitoTabs:)) {
+        if (_quitting) return NO;
+        for (SLSpace *space in _spaces) if (!space.removing) for (SLTab *tab in space.tabs) if (tab.incognito && !tab.closing) return YES;
+        return NO;
+    }
+    if (item.action==@selector(togglePin:)) return _activeTab && !_activeTab.incognito && _activeTab.url.length>0;
+    if (item.action==@selector(copyFromMenu:)) return [self tabWithID:item.representedObject].url.length>0;
     if (item.action==@selector(removeSpace:)) return [self canRemoveSpace:_activeSpace];
     if (item.action==@selector(addSpace:)) return !_quitting && _spaces.count<24;
     if (item.action==@selector(performSpaceAction:)) {
@@ -1543,7 +1770,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
     if (item.action==@selector(toggleShield:)) item.state=_adblockEnabled?NSControlStateValueOn:NSControlStateValueOff;
     if (item.action==@selector(toggleSiteShield:)) {
         item.state=SLShieldEnabledForURL(_activeTab.url)?NSControlStateValueOn:NSControlStateValueOff;
-        return _adblockEnabled && _activeTab.url.length;
+        return _adblockEnabled && _activeTab.url.length && !_activeTab.incognito;
     }
     return YES;
 }
@@ -1809,6 +2036,7 @@ scrollWindow(window,document);
 #include "../test/DevToolsSmoke.inc"
 #include "../test/FindSmoke.inc"
 #include "../test/AppLinksSmoke.inc"
+#include "../test/IncognitoSmoke.inc"
 #include "DesktopUI.inc"
 #include "HistoryUI.inc"
 #include "AddressUI.inc"
@@ -1858,15 +2086,23 @@ scrollWindow(window,document);
     NSMutableSet *activeSpaceIDs=[NSMutableSet set];
     for (SLSpace *space in _spaces) {
         NSMutableArray *tabs=[NSMutableArray array];
+        NSMutableSet<NSString *> *savedTabIDs=[NSMutableSet set];
         if (space.removing) continue;
         [activeSpaceIDs addObject:space.uid];
         for (SLTab *tab in space.tabs) {
-            if (tab.importingSettings) continue;
+            if (tab.importingSettings || tab.incognito) continue;
+            [savedTabIDs addObject:tab.uid];
             NSMutableDictionary *entry=[@{@"id":tab.uid,@"url":tab.url,@"title":tab.title,@"pinned":@(tab.pinned)} mutableCopy];
             if (tab.pinned) { entry[@"pinURL"]=tab.pinURL ?: tab.url; entry[@"pinTitle"]=tab.pinTitle ?: tab.title; if (tab.pinName.length) entry[@"pinName"]=tab.pinName; if (tab.folderID) entry[@"folderID"]=tab.folderID; }
             [tabs addObject:entry];
         }
-        [spaces addObject:@{@"id":space.uid,@"name":space.name,@"activeTab":space.activeID ?: @"",@"tabs":tabs,@"folders":space.folders}];
+        NSString *savedActive=@"";
+        if (space.activeID.length && [savedTabIDs containsObject:space.activeID]) savedActive=space.activeID;
+        else {
+            for (NSString *uid in [space.recentTabIDs reverseObjectEnumerator]) if ([savedTabIDs containsObject:uid]) { savedActive=uid; break; }
+            if (!savedActive.length && tabs.count) savedActive=tabs.firstObject[@"id"];
+        }
+        [spaces addObject:@{@"id":space.uid,@"name":space.name,@"activeTab":savedActive,@"tabs":tabs,@"folders":space.folders}];
     }
     NSMutableArray *rules=[NSMutableArray array];
     for (NSDictionary *rule in _externalLinkRules) if ([activeSpaceIDs containsObject:rule[@"spaceID"]]) [rules addObject:rule];
@@ -1915,6 +2151,7 @@ scrollWindow(window,document);
     if (_closingTabs.count || _devToolsCount || _chromeWindows.count || _chromeCreating) return;
     for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab->chrome && tab->chrome->HasWindow()) return;
     for (SLSpace *space in _spaces) { space->extensionSettingsWatch=nullptr; space->extensionPinsWatch=nullptr; space->context=nullptr; }
+    _incognitoContext=nullptr; _incognitoContextReady=NO;
     [_settingsWindow.window orderOut:nil];
     [_window orderOut:nil];
     if (!_quitScheduled) {
@@ -1934,8 +2171,11 @@ scrollWindow(window,document);
 - (NSString *)searchPlaceholder {
     return [NSString stringWithFormat:@"Search %@ or enter a URL",[self searchEngineName]];
 }
+- (NSString *)incognitoSearchPlaceholder {
+    return [NSString stringWithFormat:@"Search %@ privately or enter a URL",[self searchEngineName]];
+}
 - (void)applySearchEngineUI {
-    _address.placeholderString=[self searchPlaceholder];
+    _address.placeholderString=(_activeTab && _activeTab.incognito)?[self incognitoSearchPlaceholder]:[self searchPlaceholder];
     if ([_home isKindOfClass:SLStartPage.class]) [(SLStartPage *)_home setSearchEngineName:[self searchEngineName]];
 }
 - (void)syncSettingsWindow {
@@ -1994,10 +2234,11 @@ scrollWindow(window,document);
     [app addItem:NSMenuItem.separatorItem]; NSMenuItem *quit=[self menuItem:@"Quit Dora" action:@selector(terminate:) key:@"q" flags:cmd menu:app]; quit.target=NSApp;
     NSMenu *file=submenu(@"File");
     [self menuItem:@"New Tab" action:@selector(newTab:) key:@"t" flags:cmd menu:file];
+    [self menuItem:@"New Incognito Tab" action:@selector(newIncognitoTab:) key:@"n" flags:shift menu:file];
     [self menuItem:@"Reopen Closed Tab" action:@selector(reopenTab:) key:@"t" flags:shift menu:file];
     [self menuItem:@"Close Tab" action:@selector(closeActiveTab:) key:@"w" flags:cmd menu:file];
     [file addItem:NSMenuItem.separatorItem];
-    [self menuItem:@"New Space…" action:@selector(addSpace:) key:@"n" flags:shift menu:file];
+    [self menuItem:@"New Space…" action:@selector(addSpace:) key:@"n" flags:alt menu:file];
     [self menuItem:@"Rename Space…" action:@selector(renameSpace:) key:@"" flags:0 menu:file];
     [self menuItem:@"Delete Space…" action:@selector(removeSpace:) key:@"" flags:0 menu:file];
     [self menuItem:@"New Folder…" action:@selector(newFolder:) key:@"" flags:0 menu:file];
@@ -2033,6 +2274,8 @@ scrollWindow(window,document);
     [self menuItem:@"Block Ads and Trackers" action:@selector(toggleShield:) key:@"" flags:0 menu:privacy];
     [self menuItem:@"Block Ads on This Site" action:@selector(toggleSiteShield:) key:@"" flags:0 menu:privacy];
     [self menuItem:@"Clear History in This Space" action:@selector(clearHistory:) key:@"" flags:0 menu:privacy];
+    [privacy addItem:NSMenuItem.separatorItem];
+    [self menuItem:@"Close All Incognito Tabs" action:@selector(closeAllIncognitoTabs:) key:@"" flags:0 menu:privacy];
     NSMenu *extensions=submenu(@"Extensions");
     [self menuItem:@"Manage Extensions…" action:@selector(showExtensions:) key:@"" flags:0 menu:extensions];
     [self menuItem:@"Import from Chrome…" action:@selector(importChromeExtensions:) key:@"" flags:0 menu:extensions];
@@ -2236,7 +2479,12 @@ scrollWindow(window,document);
         }
         if (_activeTab.loading || ![_activeTab.title isEqual:@"Cookie present"]) return;
         NSUInteger loaded=0, pins=0;
-        for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) { if (tab->browser) loaded++; if (tab.pinned) pins++; }
+        for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) {
+            if (tab.incognito || [tab.url containsString:@"incognito-cookie"]) { [self smokeFinish:@"Incognito tab survived restart"]; return; }
+            if (tab->browser) loaded++;
+            if (tab.pinned) pins++;
+        }
+        [_smokeChecks addObject:@"Open incognito tabs are not persisted across a restart"];
         if (_spaces.count!=2 || pins!=1 || loaded!=1) { [self smokeFinish:@"Session restoration or lazy loading failed"]; return; }
         for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.pinned && (space.folders.count!=1 || ![tab.folderID isEqual:space.folders.firstObject[@"id"]] || !tab.pinURL.length || ![tab.pinName isEqual:@"Docs & Notes"])) { [self smokeFinish:@"Pinned folder, custom name, or saved URL did not survive restart"]; return; }
         [_smokeChecks addObject:@"Saved pin URL, custom name, and folder membership survive restart without reopening the pin"];
@@ -2915,6 +3163,12 @@ scrollWindow(window,document);
         case 54: {
             if (_closingTabs.count) return;
             for (SLSpace *space in _spaces) for (SLTab *tab in space.tabs) if (tab.closing || tab.creating) return;
+            [self activateSpace:_spaces.firstObject];
+            [self selectTab:[self tabWithID:_smokeExternalOriginalID]];
+            _smokeStep=55; break;
+        }
+        case 55: {
+            if (_smokeIncognitoStage<11) { [self smokeIncognitoTick]; return; }
             [self activateSpace:_spaces.firstObject];
             [self selectTab:[self tabWithID:_smokeExternalOriginalID]];
             [self setSidebarWidth:320]; [self save]; [self smokeFinish:nil]; break;

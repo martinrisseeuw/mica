@@ -348,6 +348,25 @@ int main(int argc, char **argv) { @autoreleasepool {
     NSMutableDictionary *tab=[space[@"tabs"][0] mutableCopy];
     tab[@"url"]=@"file:///etc/passwd"; space[@"tabs"]=@[tab]; state[@"spaces"]=@[space];
     SLWriteSession(state,path,nil); assert([SLReadSession(path)[@"spaces"][0][@"tabs"][0][@"url"] isEqual:@""]);
+    // Incognito tabs are never persisted or restored even if injected into session.json.
+    NSMutableDictionary *incognitoSession=[initial mutableCopy];
+    NSMutableDictionary *incognitoSpace=[incognitoSession[@"spaces"][0] mutableCopy];
+    NSMutableDictionary *normalTab=[incognitoSpace[@"tabs"][0] mutableCopy];
+    normalTab[@"url"]=@"https://example.com/";
+    NSDictionary *injectedIncognito=@{@"id":SLNewID(),@"title":@"Secret",@"url":@"https://private.example/",@"pinned":@NO,@"incognito":@YES};
+    incognitoSpace[@"tabs"]=@[normalTab,injectedIncognito];
+    incognitoSpace[@"activeTab"]=injectedIncognito[@"id"];
+    incognitoSession[@"spaces"]=@[incognitoSpace];
+    assert(SLWriteSession(incognitoSession,path,nil));
+    NSDictionary *cleanedIncognito=SLReadSession(path)[@"spaces"][0];
+    assert([cleanedIncognito[@"tabs"] count]==1);
+    assert([cleanedIncognito[@"tabs"][0][@"id"] isEqual:normalTab[@"id"]]);
+    assert([cleanedIncognito[@"activeTab"] isEqual:normalTab[@"id"]]);
+    incognitoSpace[@"tabs"]=@[injectedIncognito];
+    incognitoSession[@"spaces"]=@[incognitoSpace];
+    assert(SLWriteSession(incognitoSession,path,nil));
+    cleanedIncognito=SLReadSession(path)[@"spaces"][0];
+    assert([cleanedIncognito[@"tabs"] count]==1 && [cleanedIncognito[@"tabs"][0][@"url"] isEqual:@""]);
     state=[initial mutableCopy]; state[@"devToolsPosition"]=@"right"; state[@"adblockEnabled"]=@NO; state[@"adblockPausedHosts"]=@[@"example.com"];
     SLWriteSession(state,path,nil); assert([SLReadSession(path) isEqual:state]);
     state[@"devToolsPosition"]=@"invalid"; state[@"adblockPausedHosts"]=@[@123,@"example.com",@"https://broken"];
@@ -382,6 +401,11 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert([[history suggestions:@"example" tabs:@[]].firstObject[@"visits"] integerValue]==2);
     NSArray *suggestions=[history suggestions:@"example" tabs:@[@{@"id":@"open-tab",@"url":@"https://example.com/docs",@"title":@"Open docs"}]];
     assert(suggestions.count==2 && [suggestions.firstObject[@"tabID"] isEqual:@"open-tab"]);
+    // Incognito tab-only suggestions exclude persisted space history.
+    NSArray *incogTabs=@[@{@"id":@"incog-1",@"url":@"https://private.example/app",@"title":@"Private App"}];
+    NSArray *incognitoMatches=[SLHistory suggestions:@"example" tabs:incogTabs];
+    assert(incognitoMatches.count==1 && [incognitoMatches.firstObject[@"tabID"] isEqual:@"incog-1"]);
+    assert([SLHistory suggestions:@"updated" tabs:incogTabs].count==0);
     assert([SLCompletion(@"exa",@"https://example.com/docs") isEqual:@"example.com/docs"]);
     assert([SLCompletion(@"EXA",@"https://www.example.com/") isEqual:@"example.com/"]);
     assert(SLCompletion(@"docs",@"https://example.com/docs")==nil);

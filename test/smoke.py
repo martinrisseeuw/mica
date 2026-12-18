@@ -48,6 +48,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             title = 'Cookie set'
         elif self.path.startswith('/check-cookie'):
             title = 'Cookie present' if 'space=development' in self.headers.get('Cookie', '') else 'Cookie absent'
+        elif self.path.startswith('/set-incognito-cookie'):
+            title = 'Incognito cookie set'
+        elif self.path.startswith('/check-incognito-cookie'):
+            title = 'Incognito cookie present' if 'incog=secret' in self.headers.get('Cookie', '') else 'Incognito cookie absent'
+        elif self.path.startswith('/incognito-secret'):
+            title = 'Incognito secret page'
         body = f'<!doctype html><title>{title}</title><link rel="icon" href="/favicon.png"><h1>{title}</h1><p>This fixture checks native Chromium browsing.</p><a href="/second">Next page</a><input placeholder="Type here">'.encode()
         if options.capabilities and self.path.startswith('/docs/'):
             body += b'<script src="/capabilities.js"></script>'
@@ -66,6 +72,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         if self.path.startswith('/set-cookie'):
             self.send_header('Set-Cookie', 'space=development; Path=/; Max-Age=3600; SameSite=Lax')
+        elif self.path.startswith('/set-incognito-cookie'):
+            self.send_header('Set-Cookie', 'incog=secret; Path=/; Max-Age=3600; SameSite=Lax')
         self.send_header('Content-Type', 'application/javascript' if self.path.startswith('/ad-script.js') else 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()

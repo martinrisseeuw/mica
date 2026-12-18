@@ -1,16 +1,16 @@
 // Included inside SLController. Pins are saved rows; a live page is optional.
 - (NSString *)displayTitleForTab:(SLTab *)tab {
     if (tab.pinned && tab.pinName.length) return tab.pinName;
-    return tab.title.length?tab.title:@"New tab";
+    return tab.title.length?tab.title:(tab.incognito?@"Incognito tab":@"New tab");
 }
 - (void)renderTabRow:(SLTab *)tab y:(CGFloat)y indent:(CGFloat)indent {
     CGFloat width=_tabScroll.contentSize.width;
     SLTabButton *button=[[SLTabButton alloc] initWithFrame:NSMakeRect(0,y,width,36)];
     button.autoresizingMask=NSViewWidthSizable;
     NSString *title=[self displayTitleForTab:tab];
-    button.title=title; button.indent=indent;
+    button.title=title; button.indent=indent; button.incognito=tab.incognito;
     button.font=[NSFont systemFontOfSize:13 weight:tab==_activeTab?NSFontWeightSemibold:NSFontWeightRegular];
-    button.image=tab.favicon ?: Icon(SLIsExtensionsPage(tab.url)?@"puzzlepiece.extension":(tab.url.length?@"globe":@"plus"));
+    button.image=tab.favicon ?: Icon(tab.incognito?@"eye.slash":(SLIsExtensionsPage(tab.url)?@"puzzlepiece.extension":(tab.url.length?@"globe":@"plus")));
     button.imagePosition=NSImageOnly; button.bordered=NO;
     button.target=self; button.action=@selector(tabClicked:); button.identifier=tab.uid;
     if (tab.pinned) {
@@ -21,8 +21,9 @@
         button.draggable=YES;
         __weak SLController *owner=self;
         button.dragHandler=^(SLTabButton *row, NSPoint point, SLPinDragPhase phase) { [owner handlePinDrag:row windowPoint:point phase:phase]; };
-    } else button.toolTip=tab.url;
-    button.selectedTab=tab==_activeTab; button.accessibilityLabel=title;
+    } else if (tab.incognito) button.toolTip=tab.url.length?[NSString stringWithFormat:@"Incognito\n%@",tab.url]:@"Incognito tab";
+    else button.toolTip=tab.url;
+    button.selectedTab=tab==_activeTab; button.accessibilityLabel=tab.incognito?[NSString stringWithFormat:@"%@, Incognito",title]:title;
     button.menu=[self tabMenu:tab]; [_tabList addSubview:button];
     if (!tab.pinned || tab->browser || tab.creating) {
         NSButton *close=[self button:@"xmark" label:[NSString stringWithFormat:tab.pinned?@"Close %@ (keep pin)":@"Close %@",title] action:@selector(closeTabButton:)];
@@ -160,9 +161,14 @@
         [_tabList addSubview:line]; y+=24;
     }
     NSButton *newTab=[NSButton buttonWithTitle:@"  New tab" image:Icon(@"plus") target:self action:@selector(newTab:)];
-    newTab.frame=NSMakeRect(8,y,width-16,36); newTab.autoresizingMask=NSViewWidthSizable; newTab.bordered=NO; newTab.alignment=NSTextAlignmentLeft;
+    newTab.frame=NSMakeRect(8,y,MAX(40,width-44),36); newTab.autoresizingMask=NSViewWidthSizable; newTab.bordered=NO; newTab.alignment=NSTextAlignmentLeft;
     newTab.font=[NSFont systemFontOfSize:13]; newTab.contentTintColor=SLThemeColor(SLSecondaryText);
-    newTab.toolTip=@"New tab (⌘T)"; newTab.accessibilityLabel=@"New tab"; [_tabList addSubview:newTab]; y+=44;
+    newTab.toolTip=@"New tab (⌘T)"; newTab.accessibilityLabel=@"New tab"; [_tabList addSubview:newTab];
+    NSButton *newIncognito=[self button:@"eye.slash" label:@"New incognito tab (⇧⌘N)" action:@selector(newIncognitoTab:)];
+    newIncognito.identifier=@"newIncognitoTab";
+    newIncognito.frame=NSMakeRect(width-34,y+4,28,28); newIncognito.autoresizingMask=NSViewMinXMargin;
+    newIncognito.contentTintColor=SLThemeColor(SLIncognitoAccent);
+    [_tabList addSubview:newIncognito]; y+=44;
     for (SLTab *tab in _activeSpace.tabs) if (!tab.pinned) { [self renderTabRow:tab y:y indent:0]; y+=40; }
     _tabList.frame=NSMakeRect(0,0,width,MAX(y+8,_tabScroll.contentView.bounds.size.height));
 }
@@ -175,7 +181,7 @@
     if (folder) { folder[@"collapsed"]=@(![folder[@"collapsed"] boolValue]); [self refresh]; }
 }
 - (void)addFolderMenuTo:(NSMenu *)menu tab:(SLTab *)tab {
-    if (!tab.url.length) return;
+    if (!tab.url.length || tab.incognito) return;
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *move=[[NSMenuItem alloc] initWithTitle:@"Move to Folder" action:nil keyEquivalent:@""];
     move.submenu=[NSMenu new]; [menu addItem:move];
@@ -201,7 +207,7 @@
 - (void)movePinToFolder:(NSMenuItem *)sender {
     SLTab *tab=[self tabWithID:sender.representedObject[@"tab"]];
     NSString *uid=sender.representedObject[@"folder"];
-    if (!tab || [self spaceForTab:tab]!=_activeSpace || (uid.length && ![self folderWithID:uid])) return;
+    if (!tab || tab.incognito || [self spaceForTab:tab]!=_activeSpace || (uid.length && ![self folderWithID:uid])) return;
     if (!tab.pinned) [self setPinned:YES tab:tab];
     tab.folderID=uid.length?uid:nil;
     NSMutableDictionary *folder=[self folderWithID:uid]; if (folder) folder[@"collapsed"]=@NO;
@@ -241,7 +247,7 @@
         if (result!=NSAlertFirstButtonReturn || !name.length) return;
         NSMutableDictionary *folder=[@{@"id":SLNewID(),@"name":[name substringToIndex:MIN(name.length,48UL)],@"collapsed":@NO} mutableCopy];
         [space.folders addObject:folder];
-        if (tab && [space.tabs containsObject:tab]) { if (!tab.pinned) [self setPinned:YES tab:tab]; tab.folderID=folder[@"id"]; }
+        if (tab && !tab.incognito && [space.tabs containsObject:tab]) { if (!tab.pinned) [self setPinned:YES tab:tab]; tab.folderID=folder[@"id"]; }
         [self refresh];
     }];
     [alert.window makeFirstResponder:field]; [field selectText:nil];

@@ -62,10 +62,10 @@ NSString *SLCompletion(NSString *query, NSString *url) {
         if (![entry[@"title"] isEqual:label]) { entry[@"title"]=label; _dirty=YES; } break;
     }
 }
-- (NSArray *)suggestions:(NSString *)input tabs:(NSArray *)tabs {
+static NSArray<NSDictionary *> *SLSuggestionsFromRecords(NSArray<NSDictionary *> *records, NSString *input, NSArray<NSDictionary *> *tabs) {
     NSString *query=[input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
     NSMutableDictionary *unique=[NSMutableDictionary dictionary];
-    for (NSDictionary *entry in _records) unique[entry[@"url"]]=[entry mutableCopy];
+    for (NSDictionary *entry in records) unique[entry[@"url"]]=[entry mutableCopy];
     for (NSDictionary *tab in tabs) {
         NSString *url=SLHistoryURL(tab[@"url"]); if (!url) continue;
         NSMutableDictionary *entry=unique[url];
@@ -87,6 +87,12 @@ NSString *SLCompletion(NSString *query, NSString *url) {
         return [a[@"url"] compare:b[@"url"]];
     }];
     return [matches subarrayWithRange:NSMakeRange(0,MIN(matches.count,5UL))];
+}
+- (NSArray *)suggestions:(NSString *)input tabs:(NSArray *)tabs {
+    return SLSuggestionsFromRecords(_records,input,tabs);
+}
++ (NSArray *)suggestions:(NSString *)input tabs:(NSArray *)tabs {
+    return SLSuggestionsFromRecords(@[],input,tabs);
 }
 - (BOOL)save {
     if (!_dirty) return YES;

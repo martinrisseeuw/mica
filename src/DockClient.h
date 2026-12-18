@@ -64,7 +64,10 @@ public:
             [NSPasteboard.generalPasteboard setString:String(data->GetString("value")) forType:NSPasteboardTypeString];
         } else if (kind=="open") {
             NSString *address=String(data->GetString("value"));
-            if (SLAllowedNavigation(address)) [owner_ addTabURL:address];
+            if (SLAllowedNavigation(address)) {
+                if (tab_.incognito) [owner_ addIncognitoTabURL:address];
+                else [owner_ addTabURL:address];
+            }
         }
         return true;
     }

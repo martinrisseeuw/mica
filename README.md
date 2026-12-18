@@ -38,6 +38,7 @@ archive signatures are verified before extraction. An installation older than
 - Default-on ad and tracker blocking, with per-site pause in the Privacy menu.
 - A native, minimal start page from Paper: Dora wordmark and mark, large focused search field, up to six pins from the current space, and keyboard hints. Pin shortcuts select the existing saved tab without creating a duplicate. New Tab reuses the current space's empty tab, including after session restoration.
 - Named spaces with separate cookies, website storage, history, favicon caches, and extension profiles.
+- Ephemeral incognito tabs (`⇧⌘N`, the sidebar eye button, or right-click a link → **Open link in incognito tab**) backed by an in-memory Chromium off-the-record session. Open incognito tabs share cookies and site storage with each other and clear them automatically when the last incognito tab closes (or via **Privacy → Close All Incognito Tabs**). Incognito tabs never write to history, disk favicon caches, Reopen Closed Tab, or `session.json`, cannot be pinned, and do not load space extensions.
 - Saved tabs, pins, active space, window size, sidebar visibility, and sidebar width. Drag the sidebar’s right edge between 160 and 360 pt. Back, Forward, Refresh, and the sidebar toggle share one row beside the traffic lights; below 216 pt they move into a navigation “…” menu. The page fills the top of the window while the sidebar is visible. Restored inactive tabs load only when selected.
 - Back/forward, reload, reload without cache, zoom, find in page, native download save dialogs, and recoverable network error pages.
 - Light and dark appearances that follow macOS, a subtly translucent sidebar, and accessible AppKit controls. Sidebar toggling slides over 180 ms with ease-out timing, supports reversal during motion, and respects macOS Reduce Motion.
@@ -71,11 +72,12 @@ Every placement uses Chromium’s bundled DevTools frontend and CEF’s native p
 | ⌘, | Settings (search engine and link rules) |
 | ⌘L | Address/search |
 | ⌘T | New tab |
+| ⇧⌘N | New incognito tab |
 | ⌘W | Close tab; unload a pin |
 | ⇧⌘T | Reopen closed tab |
 | ⌥⌘I / ⌥⌘J | Open Chrome DevTools |
 | ⇧⌘P | Pin/unpin |
-| ⇧⌘N | New space |
+| ⌥⌘N | New space |
 | ⌘S | Toggle sidebar |
 | ⌘R / ⇧⌘R | Reload / reload without cache |
 | ⌘[ / ⌘] | Back / forward |
@@ -219,7 +221,7 @@ To preserve existing profiles, sessions, Keychain items, and Sparkle updates acr
 
 Chromium's subprocess sandbox and TLS validation remain enabled. New profiles use **Mica Safe Storage**; existing profiles retain **Searchlight Safe Storage** so encrypted data stays readable. Ad-hoc rebuilds change code identity and can trigger repeated Keychain authorization. Developer ID signed builds with a stable bundle identifier and team preserve signing identity across updates. The first transition to Mica may still ask for access once. Tests use a disposable profile and mock Keychain, never the user's normal profile.
 
-This is a developer preview. Sync, built-in password management, private spaces, and a complete downloads library are not implemented. Update the pinned CEF release in `resources/cef.json`, rebuild, and publish a signed release for engine security fixes.
+This is a developer preview. Sync, built-in password management, and a complete downloads library are not implemented. Update the pinned CEF release in `resources/cef.json`, rebuild, and publish a signed release for engine security fixes.
 
 ## Media codecs and compatibility
 

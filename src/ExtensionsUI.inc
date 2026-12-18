@@ -139,6 +139,10 @@
 }
 - (void)activateExtension:(NSMenuItem *)sender {
     [self hideExtensionMenu];
+    if (_activeTab.incognito) {
+        _status.stringValue=@"Extensions aren’t available in incognito tabs.";
+        return;
+    }
     NSString *identifier=sender.representedObject;
     NSDictionary *selected=nil;
     for (NSDictionary *item in [self extensionActions]) if ([item[@"id"] isEqual:identifier]) selected=item;
@@ -152,8 +156,8 @@
 }
 - (void)showExtensions:(id)sender {
     [self hideExtensionMenu];
-    for (SLTab *tab in _activeSpace.tabs) if (SLIsExtensionsPage(tab.url)) { [self selectTab:tab]; return; }
-    if (!_activeTab.url.length && !_activeTab->browser) [self navigate:@"dora://extensions/"];
+    for (SLTab *tab in _activeSpace.tabs) if (!tab.incognito && SLIsExtensionsPage(tab.url)) { [self selectTab:tab]; return; }
+    if (!_activeTab.incognito && !_activeTab.url.length && !_activeTab->browser) [self navigate:@"dora://extensions/"];
     else [self addTabURL:@"dora://extensions/"];
 }
 - (void)openChromeURL:(NSString *)url {

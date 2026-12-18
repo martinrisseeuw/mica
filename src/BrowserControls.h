@@ -25,5 +25,6 @@ FOUNDATION_EXPORT const CGFloat SLToolsDividerSize;
 
 @interface SLAddressPanel : NSPanel
 @property (readonly) NSButton *linkCopyButton;
+- (void)setIncognito:(BOOL)incognito;
 - (instancetype)initWithAddress:(NSTextField *)address target:(id<SLAddressActions>)target;
 @end

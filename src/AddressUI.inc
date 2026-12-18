@@ -67,6 +67,8 @@
 - (void)focusAddress:(id)sender {
     if (!_activeTab || _quitting) return;
     [self hideExtensionMenu]; [self hideSuggestions];
+    [_addressPanel setIncognito:_activeTab.incognito];
+    _address.placeholderString=_activeTab.incognito?[self incognitoSearchPlaceholder]:[self searchPlaceholder];
     _address.stringValue=SLDisplayAddress(_activeTab.url);
     _addressPanel.linkCopyButton.title=@"Copy link";
     _addressPanel.linkCopyButton.enabled=_activeTab.url.length>0;

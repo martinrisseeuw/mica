@@ -7,6 +7,7 @@
 - (void)visit:(NSString *)url title:(NSString *)title;
 - (void)updateTitle:(NSString *)title forURL:(NSString *)url;
 - (NSArray<NSDictionary *> *)suggestions:(NSString *)query tabs:(NSArray<NSDictionary *> *)tabs;
++ (NSArray<NSDictionary *> *)suggestions:(NSString *)query tabs:(NSArray<NSDictionary *> *)tabs;
 - (BOOL)save;
 - (void)clear;
 @end
