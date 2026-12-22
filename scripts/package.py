@@ -11,8 +11,8 @@ import subprocess
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VERSION = '0.2.16'
-BUILD = '18'
+VERSION = '0.2.17'
+BUILD = '19'
 BUNDLE_ID = 'nl.martnr.mica'
 
 

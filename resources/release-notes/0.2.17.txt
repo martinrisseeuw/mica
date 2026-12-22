@@ -1,0 +1,3 @@
+Support automatic and same-origin helper-iframe desktop app sign-in redirects (such as Slack's desktop SSO callback and initial HTTP 302 app redirects) with Dora's native confirmation sheet. Each page navigation can trigger at most one automatic confirmation prompt so dismissed prompts cannot spam while explicit clicks can still re-prompt; cross-origin, srcdoc, data, and blob subframes remain blocked from requesting app handoffs.
+
+Skip non-HTTP(S) frames such as about:blank when reapplying Shield cosmetic rules after toggling ad blocking.
