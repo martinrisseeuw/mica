@@ -21,7 +21,7 @@ complete Web Platform Tests conformance run.
 | PDF | Built-in PDF viewer is advertised; document rendering/printing is not covered by this probe. |
 | Widevine protected streaming | A VP9/WebM key-system request fails with `NotSupportedError`. CEF compiles with Widevine hooks enabled, but Dora does not bundle or register a Widevine CDM (or CDM host-verification signatures). |
 | Clear Key encrypted media | Key-system access succeeds; this is not a substitute for commercial streaming DRM. |
-| Local `file:` pages | Dora's navigation policy blocks `file:` navigation. File inputs/uploads on web pages are unaffected. External app links (`mailto:`, `tel:`, custom protocols) are handled with a native confirmation prompt for top-level user gestures. |
+| Local `file:` pages | Dora's navigation policy blocks `file:` navigation. File inputs/uploads on web pages are unaffected. External app links (`mailto:`, `tel:`, custom protocols) are handled with a native confirmation prompt for top-level and same-origin helper-iframe handoffs (at most one automatic prompt per page load). |
 
 MP4, WebM, and Ogg are containers. Whether media plays also depends on the codecs
 inside them. Media Source support can differ from direct media-element playback,

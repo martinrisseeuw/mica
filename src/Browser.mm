@@ -47,6 +47,9 @@ class ChromeTabHost;
 @property NSImage *favicon;
 @property NSString *faviconURL;
 @property NSUInteger navigationGeneration;
+@property BOOL hasAutomaticAppPrompt;
+@property NSUInteger automaticAppPromptGeneration;
+@property NSString *openerOrigin;
 @property BOOL trustedInternal;
 @property BOOL importingSettings;
 @property BOOL popup;
@@ -391,7 +394,7 @@ typedef NS_ENUM(NSInteger, SLPinDragPhase) { SLPinDragMove, SLPinDragDrop, SLPin
 - (BOOL)hasOpenIncognitoTabs;
 - (void)ensureIncognitoContext;
 - (void)releaseIncognitoContextIfUnused;
-- (void)requestExternalAppURL:(NSString *)url fromTab:(SLTab *)tab origin:(NSString *)origin;
+- (void)requestExternalAppURL:(NSString *)url fromTab:(SLTab *)tab origin:(NSString *)origin userGesture:(BOOL)userGesture;
 - (NSURL *)applicationForExternalURL:(NSURL *)url;
 - (void)openExternalAppURL:(NSURL *)url application:(NSURL *)application completion:(void (^)(NSError *))completion;
 - (void)selectTab:(SLTab *)tab;
@@ -538,6 +541,7 @@ public:
         }
         if (![tab_.url isEqual:String(url)]) { tab_.favicon=nil; tab_.faviconURL=nil; }
         tab_.url = SLPublicURL(String(url));
+        if (SLExternalWebURL(String(url))) tab_.openerOrigin=nil;
         tab_.trustedInternal=!tab_.incognito && (SLIsExtensionsPage(tab_.url) || SLTrustedExtensionURL(tab_.url));
         [owner_ refresh];
     }
@@ -585,15 +589,21 @@ public:
     bool OnBeforeBrowse(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool gesture, bool) override {
         SLTab *tab_=FindTab(source);
         if (!tab_) return true;
-        // App links are cancelled in Chromium and handed off only after native consent.
-        if (!frame->IsMain()) return false;
         NSString *destination=String(request->GetURL());
+        // App links are cancelled in Chromium and handed off only after native consent.
+        if (!frame->IsMain()) {
+            if (SLExternalAppURL(destination)) {
+                RequestExternalApp(source,frame,destination,String(request->GetReferrerURL()),gesture);
+                return true;
+            }
+            return false;
+        }
         if (tab_.trustedInternal && SLTrustedExtensionURL(destination)) return false;
-        RequestExternalApp(source,frame,destination,gesture);
+        RequestExternalApp(source,frame,destination,String(request->GetReferrerURL()),gesture);
         return !SLAllowedNavigation(destination);
     }
     bool OnOpenURLFromTab(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, const CefString &url, WindowOpenDisposition disposition, bool gesture) override {
-        RequestExternalApp(source,frame,String(url),gesture);
+        RequestExternalApp(source,frame,String(url),nil,gesture);
         if (gesture && SLAllowedNavigation(String(url))) {
             SLTab *tab_=FindTab(source);
             BOOL incognito=(tab_ && tab_.incognito) || disposition==CEF_WOD_OFF_THE_RECORD;
@@ -606,21 +616,44 @@ public:
         SLTab *tab_=FindTab(source);
         if (!tab_ || tab_.rehosting) return true;
         NSString *address=String(url); if (!address.length) address=@"about:blank";
-        if (SLExternalAppURL(address)) { RequestExternalApp(source,frame,address,gesture); return true; }
+        if (SLExternalAppURL(address)) { RequestExternalApp(source,frame,address,nil,gesture); return true; }
         BOOL extension=!tab_.incognito && SLTrustedExtensionURL(String(frame->GetURL()));
         if (owner_.smokePath.length) fprintf(stderr,"popup requested %s gesture=%d extension=%d\n",address.UTF8String,gesture,extension);
         if (owner_.quitting || (!gesture && !extension) || !(SLAllowedNavigation(address) || (extension && SLTrustedExtensionURL(address)))) return true;
         SLSpace *space=[owner_ spaceForTab:tab_]; if (!space) return true;
         SLTab *popup=[SLTab new]; popup.incognito=tab_.incognito; popup.url=address; popup.title=@"Loading…"; popup.creating=YES; popup.popup=YES; popup.trustedInternal=extension;
+        popup.openerOrigin=SLExternalWebURL(String(source->GetMainFrame()->GetURL())) ?: tab_.openerOrigin;
         [space.tabs addObject:popup]; popups_[popupID]=popup;
         client=new TabClient(owner_,popup);
         return false;
     }
-    void RequestExternalApp(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, NSString *url, bool gesture) {
-        if (!gesture || !frame || !frame->IsMain() || !SLExternalAppURL(url)) return;
+    void RequestExternalApp(CefRefPtr<CefBrowser> source, CefRefPtr<CefFrame> frame, NSString *url, NSString *referrer, bool gesture) {
+        if (!frame || !SLExternalAppURL(url)) return;
         SLTab *tab=FindTab(source);
-        NSString *origin=SLExternalWebURL(String(frame->GetURL()));
-        if (tab && origin) [owner_ requestExternalAppURL:url fromTab:tab origin:origin];
+        CefRefPtr<CefFrame> main=source->GetMainFrame();
+        if (!tab || !main) return;
+        NSString *origin=nil;
+        if (frame->IsMain()) {
+            origin=SLExternalWebURL(String(main->GetURL()));
+            if (!origin) origin=SLExternalWebURL(referrer);
+            if (!origin) origin=SLExternalWebURL(tab.url);
+            if (!origin) origin=SLExternalWebURL(tab.openerOrigin);
+        } else {
+            origin=SLExternalWebURL(String(main->GetURL()));
+            if (!origin) return;
+            // Allow same-origin and parent-owned empty/about:blank helper iframes
+            // (used by OAuth/SSO desktop redirects such as Slack), while blocking
+            // cross-origin, srcdoc, data, and blob subframes.
+            CefRefPtr<CefFrame> current=frame;
+            while (current && !current->IsMain()) {
+                NSString *frameURL=String(current->GetURL());
+                if (frameURL.length && ![frameURL isEqual:@"about:blank"] && !SLSameWebOrigin(frameURL,origin)) return;
+                current=current->GetParent();
+            }
+            if (!current) return;
+            if (referrer.length && ![referrer isEqual:@"about:blank"] && !SLSameWebOrigin(referrer,origin)) return;
+        }
+        if (origin) [owner_ requestExternalAppURL:url fromTab:tab origin:origin userGesture:gesture];
     }
     void OnBeforePopupAborted(CefRefPtr<CefBrowser> source, int popupID) override {
         auto it=popups_.find(popupID); if (it==popups_.end()) return;
@@ -1733,7 +1766,7 @@ CefRefPtr<CefClient> SLDefaultChromeClient() { return new TabClient((SLControlle
         std::vector<CefString> frames; tab->browser->GetFrameIdentifiers(frames);
         for (const auto &identifier : frames) {
             auto frame=tab->browser->GetFrameByIdentifier(identifier);
-            if (frame) frame->ExecuteJavaScript(SLShieldCosmeticScript(tab.url,String(frame->GetURL())).UTF8String,frame->GetURL(),0);
+            if (frame && SLHistoryURL(String(frame->GetURL())) && SLHistoryURL(tab.url)) frame->ExecuteJavaScript(SLShieldCosmeticScript(tab.url,String(frame->GetURL())).UTF8String,frame->GetURL(),0);
         }
     }
     // Reload the active page so a paused site can recover blocked resources.

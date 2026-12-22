@@ -7,6 +7,24 @@ NSString *SLExternalWebURL(NSString *input) {
     if (![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString ?: @""] || !parts.host.length) return nil;
     return parts.URL.absoluteString;
 }
+static BOOL ParseWebOrigin(NSString *input, NSString *__autoreleasing *schemeOut, NSString *__autoreleasing *hostOut, NSInteger *portOut) {
+    NSString *clean=SLExternalWebURL(input);
+    if (!clean) return NO;
+    NSURLComponents *parts=[NSURLComponents componentsWithString:clean];
+    NSString *scheme=parts.scheme.lowercaseString;
+    NSString *host=parts.host.lowercaseString;
+    if (!scheme.length || !host.length) return NO;
+    NSInteger port=parts.port ? parts.port.integerValue : ([scheme isEqual:@"https"] ? 443 : 80);
+    if (port<1 || port>65535) return NO;
+    *schemeOut=scheme; *hostOut=host; *portOut=port;
+    return YES;
+}
+BOOL SLSameWebOrigin(NSString *first, NSString *second) {
+    NSString *s1=nil, *h1=nil, *s2=nil, *h2=nil;
+    NSInteger p1=0, p2=0;
+    if (!ParseWebOrigin(first,&s1,&h1,&p1) || !ParseWebOrigin(second,&s2,&h2,&p2)) return NO;
+    return [s1 isEqual:s2] && [h1 isEqual:h2] && p1==p2;
+}
 NSURL *SLExternalAppURL(NSString *input) {
     if (![input isKindOfClass:NSString.class] || !input.length || input.length>32768 ||
         [input rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location!=NSNotFound ||

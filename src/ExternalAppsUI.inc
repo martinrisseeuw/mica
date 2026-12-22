@@ -11,12 +11,19 @@
             dispatch_async(dispatch_get_main_queue(), ^{ completion(error); });
         }];
 }
-- (void)requestExternalAppURL:(NSString *)url fromTab:(SLTab *)tab origin:(NSString *)origin {
+- (void)requestExternalAppURL:(NSString *)url fromTab:(SLTab *)tab origin:(NSString *)origin userGesture:(BOOL)userGesture {
     NSURL *destination=SLExternalAppURL(url);
-    if (!destination || !SLExternalWebURL(origin) || _quitting || !tab || tab!=_activeTab || tab.closing || tab.rehosting ||
+    if (!destination || !SLExternalWebURL(origin) || _quitting || !tab || (tab!=_activeTab && !tab.popup) || tab.closing || tab.rehosting ||
         !tab->browser || _externalAppPromptPending || _window.attachedSheet) return;
-    _externalAppPromptPending=YES;
     NSUInteger generation=tab.navigationGeneration;
+    // Allow at most one automatic (non-gesture) app confirmation per page navigation
+    // so SSO/OAuth desktop redirects work without permitting repeated prompt spam.
+    if (!userGesture) {
+        if (tab.hasAutomaticAppPrompt && tab.automaticAppPromptGeneration==generation) return;
+        tab.hasAutomaticAppPrompt=YES;
+        tab.automaticAppPromptGeneration=generation;
+    }
+    _externalAppPromptPending=YES;
     // Leave CEF's navigation callback before presenting AppKit UI.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.quitting || self.activeTab!=tab || tab.closing || !tab->browser ||

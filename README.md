@@ -50,16 +50,17 @@ Use **File → New Folder** or **right-click a tab → Move to Folder → New Fo
 
 Choose **Dora → Make Dora Default Browser…** to request HTTP and HTTPS link handling through macOS. The system asks for consent; this never runs automatically. Only `http` and `https` URLs are accepted from external applications. Use **Dora → Settings…** (`⌘,`) to add ordered link rules (`Contains`, `Domain`, or `Starts with`, matched case-insensitively against host and path, ignoring query strings and fragments) that open matching external links in a specific space; unmatched links open in the active space.
 
-Website buttons such as **Open Claude** can open installed desktop apps. Click the
-button, then choose **Open App** in Dora’s confirmation, which names the current
-tab’s website and destination app. Cancel keeps you on the page. Login callback parameters are
-passed unchanged to the app and are not shown in the confirmation. Missing apps
-and launch failures show an explanation. Handoffs require a user gesture and
-top-level navigation in the active tab. This includes links in embedded content
-that target the top-level page; the current website label is not a claim about
-which frame requested the link. Automatic navigation, subframe-only navigation,
-and browser-internal or local-file URLs cannot launch apps. Permission is requested
-for each handoff.
+Website buttons and SSO/OAuth sign-in redirects (such as **Open Claude** or
+Slack’s desktop sign-in callback) can open installed desktop apps after confirmation.
+Choose **Open App** in Dora’s confirmation sheet, which names the current tab’s
+website and destination app. Cancel keeps you on the page. Login callback parameters
+are passed unchanged to the app and are not shown in the confirmation. Missing apps
+and launch failures show an explanation. Handoffs only prompt in the active tab for
+top-level navigations and same-origin helper iframes (at most one automatic
+confirmation per page navigation; explicit clicks can re-prompt). Cross-origin or
+`srcdoc` subframes (unless targeting the top-level page, where the current website
+label does not attribute the request to the top-level site) and browser-internal or
+local-file URLs cannot launch apps. Permission is requested for each handoff.
 
 Dora follows **System Settings → Appearance**, including live changes between Light, Dark, and Auto. The sidebar, controls, and viewport margins share one native background blur and tint; macOS Reduce Transparency provides the solid alternative. Start pages, suggestions, extension controls, and browser chrome use matching adaptive colors. Website appearance follows the site's own support for the system color scheme. With the sidebar hidden, the viewport has equal 8 pt left and right margins; this inset blends into the sidebar animation.
 

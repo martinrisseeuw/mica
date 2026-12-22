@@ -22,6 +22,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header('Location', 'claude://login/callback?code=synthetic%2Bvalue&state=a%2Fb#done')
             self.end_headers()
             return
+        if self.path.startswith('/auto-iframe'):
+            body = b'''<!doctype html><title>Auto iframe fixture</title>
+<iframe id="auto" sandbox style="display:none"></iframe>
+<script>document.querySelector('#auto').src='claude://login/callback?code=synthetic%2Bvalue&state=a%2Fb#done';</script>'''
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         body = f'''<!doctype html><title>App links fixture</title>
 <a id="same" href="claude://login/callback?code=synthetic%2Bvalue&state=a%2Fb#done">Open app</a>
 <a id="popup" target="_blank" href="claude://login/callback?code=synthetic%2Bvalue&state=a%2Fb#done">Open app in new window</a>
@@ -29,10 +39,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 <a id="missing" href="mica-unhandled-test://open">Missing app</a>
 <a id="redirect" href="/redirect">Open through redirect</a>
 <iframe id="frame" data-url="http://127.0.0.1:{frame_server.server_port}/frame" style="position:absolute;left:0;top:200px;width:400px;height:100px;border:0"></iframe>
-<script>addEventListener('message',()=>document.title='Frame ready')</script>'''.encode()
+<iframe id="sandbox-helper" sandbox style="display:none"></iframe>
+<iframe id="srcdoc-frame" sandbox="allow-scripts" srcdoc="<!doctype html><script>addEventListener('message',e=>{{if(e.data==='launch'){{location.href='claude://open?srcdoc=1';parent.postMessage('srcdoc-done','*');}}}});</script>" style="display:none"></iframe>
+<script>addEventListener('message',e=>{{if(e.data==='ready')document.title='Frame ready';else if(e.data==='xorigin-done')document.title='Cross-origin attempted';else if(e.data==='srcdoc-done')document.title='Srcdoc attempted';}})</script>'''.encode()
         if self.path.startswith('/frame'):
             body = b'''<!doctype html><a target="_top" href="claude://open?synthetic-frame=1">Open from frame</a>
-<script>parent.postMessage('ready','*')</script>'''
+<script>addEventListener('message',e=>{if(e.data==='launch-self'){const nested=document.createElement('iframe');document.body.appendChild(nested);nested.src='claude://open?nested-xorigin=1';location.href='claude://open?self-xorigin=1';parent.postMessage('xorigin-done','*');}});parent.postMessage('ready','*')</script>'''
         self.send_response(200)
         self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))

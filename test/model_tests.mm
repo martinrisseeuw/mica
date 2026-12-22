@@ -16,6 +16,17 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert([SLExternalWebURL(@"https://example.com/path?q=hello#section") isEqual:@"https://example.com/path?q=hello#section"]);
     assert([SLExternalWebURL(@"http://localhost:3000/") isEqual:@"http://localhost:3000/"]);
     for (NSString *rejected in @[@"javascript:alert(1)",@"file:///etc/passwd",@"chrome://extensions/",@"dora://extensions/",@"mica://extensions/",@"https://",@"example.com",@"--remote-debugging-port=9222",@"https://example.com/\n"]) assert(SLExternalWebURL(rejected)==nil);
+    assert(SLSameWebOrigin(@"https://workspace.slack.com/ssb/signin_redirect",@"HTTPS://WORKSPACE.SLACK.COM:443/other"));
+    assert(SLSameWebOrigin(@"http://127.0.0.1:80/a",@"http://127.0.0.1/b"));
+    assert(SLSameWebOrigin(@"http://[::1]:8080/a",@"http://[::1]:8080/b"));
+    assert(!SLSameWebOrigin(@"http://127.0.0.1:8080/a",@"http://127.0.0.1:8081/a"));
+    assert(!SLSameWebOrigin(@"https://workspace.slack.com/",@"http://workspace.slack.com/"));
+    assert(!SLSameWebOrigin(@"https://a.slack.com/",@"https://b.slack.com/"));
+    assert(!SLSameWebOrigin(@"https://example.com./",@"https://example.com/"));
+    assert(!SLSameWebOrigin(@"about:blank",@"https://example.com/"));
+    assert(!SLSameWebOrigin(@"about:srcdoc",@"https://example.com/"));
+    assert(!SLSameWebOrigin(@"data:text/html,hi",@"https://example.com/"));
+    assert(!SLSameWebOrigin(nil,@"https://example.com/"));
     NSString *support=[NSTemporaryDirectory() stringByAppendingPathComponent:SLNewID()];
     NSString *mica=[support stringByAppendingPathComponent:@"Mica"], *legacy=[support stringByAppendingPathComponent:@"Searchlight"];
     NSDictionary *profile=SLProfileConfiguration(support,@{});

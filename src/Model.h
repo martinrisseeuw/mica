@@ -18,6 +18,8 @@ NSString *SLResolveAddress(NSString *input);
 NSString *SLResolveAddressWithSearch(NSString *input, NSString *engineID, NSString *customURL, BOOL *isSearchOut);
 // External app/Launch Services requests accept web URLs only, never internal pages or scripts.
 NSString *SLExternalWebURL(NSString *input);
+// Returns YES when both inputs are valid http/https URLs with the same scheme, host, and effective port.
+BOOL SLSameWebOrigin(NSString *first, NSString *second);
 // Candidate for an explicitly confirmed app handoff, never ordinary navigation.
 NSURL *SLExternalAppURL(NSString *input);
 BOOL SLAllowedNavigation(NSString *url);
