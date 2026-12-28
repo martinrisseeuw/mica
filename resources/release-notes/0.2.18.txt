@@ -1,0 +1,3 @@
+Enable H.264, AAC, and hardware HEVC video playback by shipping Dora with a codec-enabled CEF 158.0.6 / Chromium 158.0.8127.89 engine (including Media Source and HLS demuxing for sites such as X, Loom, and embedded MP4/HLS streams).
+
+Verify direct and MediaSource H.264/AAC playback with the automated capability gate (test/smoke.py --capabilities --require-h264) and record the updated compatibility snapshot in resources/compatibility.md.
